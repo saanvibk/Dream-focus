@@ -2,15 +2,30 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'models/shop_item.dart';
 import 'services/shop_storage.dart';
+import 'services/supabase_config.dart';
 
 const _violet = Color(0xFF7357E8);
 
 // Only assets that exist in assets/world are mapped here. Unmapped catalog
 // items remain available for purchase but are not represented by emoji sprites.
 const _worldAssetByShopId = <String, String>{
-  'cozy_cabin': 'assets/world/homes/cozy_cabin.png',
+  'cozy_cabin': 'assets/world/homes/cozy_cabin_left.png',
+  'greenhouse': 'assets/world/homes/greenhouse.png',
+  'bungalow': 'assets/world/homes/bungalow_left.png',
+  'fountain': 'assets/world/homes/fountain.png',
+  'gazebo': 'assets/world/homes/gazebo_left.png',
+  'windmill': 'assets/world/homes/windmill.png',
+  'campsite': 'assets/world/nature/campsite_left.png',
+  'logs': 'assets/world/nature/logs_left.png',
+  'fence': 'assets/world/nature/fence.png',
+  'flower_path': 'assets/world/nature/flower_path.png',
+  'fishing_dock': 'assets/world/nature/fishing_dock_left.png',
+  'pond': 'assets/world/nature/pond.png',
+  'rocks': 'assets/world/nature/rocks.png',
+  'stump': 'assets/world/nature/stump.png',
+  'trunk': 'assets/world/nature/trunk.png',
   'bicycle': 'assets/world/vehicles/bicycle.png',
-  'cat': 'assets/world/pets/cat.png',
+  'cat': 'assets/world/pets/cat_standing.png',
   'dog': 'assets/world/pets/dog.png',
 };
 
@@ -30,10 +45,17 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
   final _storage = ShopStorage();
   List<ShopPurchase> _items = [];
   List<ShopItem> _catalog = [];
+  List<Map<String, dynamic>> _land = [];
   String? _selected;
   bool _loading = true;
   String? _error;
   double _zoom = 1;
+  bool _expansionMode = false;
+  bool _addingLand = false;
+  double _pendingLandX = .72, _pendingLandY = .5;
+  String? _selectedLandId;
+  String? _activeDragItemId;
+  final TransformationController _camera = TransformationController();
 
   @override
   void initState() {
@@ -47,10 +69,19 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
       _error = null;
     });
     try {
+      final user = currentSupabaseUser;
+      if (user == null) throw StateError('Authentication required.');
+      final land = await _loadLand(user.id);
       final catalog = await _storage.loadCatalog();
-      final purchases = await _storage.loadDreamWorldPurchases();
+      var purchases = await _storage.loadDreamWorldPurchases();
+      purchases = await _ensureDreamWorldPlacements(purchases);
+      for (final purchase in purchases) {
+        final asset = _worldAssetByShopId[purchase.itemId];
+        print('DREAM_WORLD_ASSET item_id=${purchase.itemId} path=${asset ?? 'UNMAPPED'}');
+      }
       if (mounted)
         setState(() {
+          _land = land;
           _catalog = catalog;
           _items = purchases;
           _loading = false;
@@ -62,6 +93,47 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
           _error = 'Your dream world could not be loaded.';
         });
     }
+  }
+
+  Future<List<Map<String, dynamic>>> _loadLand(String userId) async {
+    List<dynamic> rows;
+    try {
+      rows = await supabase
+          .from('dream_world_land')
+          .select('id, user_id, grid_x, grid_y, position_x, position_y, created_at')
+          .eq('user_id', userId)
+          .order('grid_y')
+          .order('grid_x');
+    } catch (_) {
+      rows = await supabase
+          .from('dream_world_land')
+          .select('id, user_id, grid_x, grid_y, created_at')
+          .eq('user_id', userId)
+          .order('grid_y')
+          .order('grid_x');
+    }
+    return rows.map((row) => Map<String, dynamic>.from(row)).toList();
+  }
+
+  Future<List<ShopPurchase>> _ensureDreamWorldPlacements(
+    List<ShopPurchase> purchases,
+  ) async {
+    final user = currentSupabaseUser;
+    if (user == null || purchases.isEmpty) return purchases;
+    final rows = await supabase
+        .from('dream_world_items')
+        .select('item_id')
+        .eq('user_id', user.id);
+    final placedIds = {
+      for (final row in rows) row['item_id'] as String,
+    };
+    for (final purchase in purchases) {
+      if (placedIds.contains(purchase.itemId)) continue;
+      await _storage.savePlacement(
+        _copy(purchase, x: .5, y: .5, isPlaced: true),
+      );
+    }
+    return _storage.loadDreamWorldPurchases();
   }
 
   ShopItem? _item(String id) => _catalog.where((i) => i.id == id).firstOrNull;
@@ -92,6 +164,26 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
     rotation: 0,
     scale: 1,
   );
+
+  @override
+  void dispose() {
+    _camera.dispose();
+    super.dispose();
+  }
+
+  void _setZoom(double value) {
+    final next = value.clamp(.1, 2.4).toDouble();
+    if (next == 1) {
+      _camera.value = Matrix4.identity();
+      setState(() => _zoom = 1);
+      return;
+    }
+    final current = _camera.value.getMaxScaleOnAxis();
+    final factor = current == 0 ? next : next / current;
+    final matrix = _camera.value.clone()..scale(factor);
+    _camera.value = matrix;
+    setState(() => _zoom = next);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -142,75 +234,134 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
           ],
         ),
         const SizedBox(height: 18),
-        Row(
-          children: [
-            const Text(
-              'Your homestead',
-              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Your homestead',
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19),
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  alignment: WrapAlignment.start,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+              IconButton(
+                constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+                padding: EdgeInsets.zero,
+                onPressed: _zoom > .1 ? () => _setZoom(_zoom - .1) : null,
+                icon: const Icon(Icons.remove),
+              ),
+              Text('${(_zoom * 100).round()}%'),
+              IconButton(
+                constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+                padding: EdgeInsets.zero,
+                onPressed: _zoom < 2.4 ? () => _setZoom(_zoom + .1) : null,
+                icon: const Icon(Icons.add),
+              ),
+              TextButton(
+                onPressed: () => _setZoom(1),
+                child: const Text('Reset View'),
+              ),
+                  ],
+                ),
+              ],
             ),
-            const Spacer(),
-            IconButton(
-              onPressed: _zoom > .75 ? () => setState(() => _zoom -= .1) : null,
-              icon: const Icon(Icons.remove),
-            ),
-            Text('${(_zoom * 100).round()}%'),
-            IconButton(
-              onPressed: _zoom < 1.4 ? () => setState(() => _zoom += .1) : null,
-              icon: const Icon(Icons.add),
-            ),
-            TextButton(
-              onPressed: () => setState(() => _zoom = 1),
-              child: const Text('Reset View'),
-            ),
-          ],
+          ),
         ),
         LayoutBuilder(
           builder: (context, constraints) {
+            final canvasHeight = constraints.maxWidth < 600 ? 360.0 : 520.0;
+            // One fixed world size. Adding land never changes this value.
+            const mapWidth = 1600.0;
+            const mapHeight = mapWidth * 1024 / 1536;
+            const minIsoX = 0;
+            const maxIsoX = 0;
+            const minIsoY = 0;
+            const maxIsoY = 0;
             return SizedBox(
-              height: constraints.maxWidth < 600 ? 360 : 520,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(24),
-                child: ColoredBox(
-                  color: const Color(0xFF8CC9D1),
-                  child: InteractiveViewer(
-                    minScale: .65,
-                    maxScale: 2.4,
-                    scaleEnabled: true,
-                    panEnabled: _selected == null,
-                    boundaryMargin: const EdgeInsets.all(180),
-                    child: SizedBox(
-                      width: 960,
-                      height: 540,
+              height: canvasHeight,
+              child: ColoredBox(
+                color: Colors.white,
+                child: InteractiveViewer(
+                  minScale: .1,
+                  maxScale: 2.4,
+                  transformationController: _camera,
+                  scaleEnabled: true,
+                  panEnabled: _activeDragItemId == null,
+                  onInteractionUpdate: (_) {
+                    final scale = _camera.value.getMaxScaleOnAxis();
+                    if ((scale - _zoom).abs() > .01 && mounted) {
+                      setState(() => _zoom = scale.clamp(.1, 2.4).toDouble());
+                    }
+                  },
+                  clipBehavior: Clip.hardEdge,
+                  boundaryMargin: const EdgeInsets.all(100000),
+                  child: SizedBox(
+                    width: 10000,
+                    height: 10000,
+                    child: ColoredBox(
+                      color: Colors.white,
                       child: Stack(
+                        clipBehavior: Clip.none,
                         children: [
-                          const Positioned.fill(
-                            child: CustomPaint(painter: _LandPainter()),
+                          Positioned(
+                            left: (constraints.maxWidth - mapWidth) / 2,
+                            top: (canvasHeight - mapHeight) / 2,
+                            child: Image.asset(
+                              'assets/world/land/dream_land_map.png',
+                              width: mapWidth,
+                              height: mapHeight,
+                              fit: BoxFit.fill,
+                              filterQuality: FilterQuality.none,
+                            ),
                           ),
                           Stack(
+                            clipBehavior: Clip.none,
                             children: [
                               for (final p in placed)
-                                if (_worldAssetByShopId.containsKey(p.itemId) &&
-                                    _item(p.itemId) != null)
+                                if (_item(p.itemId) != null)
                                   _DraggableObject(
+                                    canvasWidth: constraints.maxWidth,
+                                    canvasHeight: constraints.maxWidth < 600 ? 360 : 520,
+                                    landWidth: math.min(
+                                      constraints.maxWidth * .94,
+                                      (constraints.maxWidth < 600 ? 360 : 520) * .94 * 1.5,
+                                    ),
                                     item: _item(p.itemId)!,
                                     purchase: p,
                                     selected: _selected == p.itemId,
                                     onSelect: () =>
-                                        setState(() => _selected = p.itemId),
-                                    onMove: (dx, dy) => _change(
-                                      p.itemId,
-                                      (old) => _copy(
-                                        old,
-                                        x: (old.x + dx).clamp(.08, .92),
-                                        y: (old.y + dy).clamp(.08, .92),
-                                      ),
-                                      save: false,
-                                    ),
+                                        _beginObjectDrag(p.itemId),
+                                    onMove: (dx, dy) {
+                                      if (_activeDragItemId != p.itemId) return;
+                                      _change(
+                                        p.itemId,
+                                        (old) => _copy(
+                                          old,
+                                          x: old.x + dx,
+                                          y: old.y + dy,
+                                        ),
+                                        save: false,
+                                      );
+                                    },
                                     onEnd: () {
+                                      if (_activeDragItemId != p.itemId) return;
                                       final latest = _purchase(p.itemId);
                                       if (latest != null)
                                         _storage.savePlacement(latest);
+                                      setState(() => _activeDragItemId = null);
                                     },
+                                    onCancel: () => setState(() {
+                                      if (_activeDragItemId == p.itemId) {
+                                        _activeDragItemId = null;
+                                      }
+                                    }),
                                     onControl: (kind) =>
                                         _control(p.itemId, kind),
                                   ),
@@ -225,6 +376,22 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
             );
           },
         ),
+        if (_selectedLandId != null)
+          Card(
+            child: Row(
+              children: [
+                const Expanded(child: Text('Land selected')),
+                TextButton(
+                  onPressed: _removeSelectedLand,
+                  child: const Text('Remove Land'),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _selectedLandId = null),
+                  child: const Text('Close'),
+                ),
+              ],
+            ),
+          ),
         if (owned.isEmpty) _Empty(onVisitShop: widget.onVisitShop),
         if (_selected != null &&
             _purchase(_selected!) != null &&
@@ -259,6 +426,106 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
         ),
       ],
     );
+  }
+
+  void _beginObjectDrag(String itemId) {
+    if (_activeDragItemId != null && _activeDragItemId != itemId) return;
+    setState(() {
+      _activeDragItemId = itemId;
+      _selected = itemId;
+    });
+  }
+
+  Future<void> _confirmLand() async {
+    var gridX = _land.length;
+    const gridY = 0;
+    while (_land.any((row) => row['grid_x'] == gridX && row['grid_y'] == gridY)) {
+      gridX++;
+    }
+    final user = currentSupabaseUser;
+    if (user == null) {
+      setState(() => _error = 'Authentication required.');
+      return;
+    }
+    setState(() {
+      _addingLand = true;
+      _error = null;
+    });
+    try {
+      Map<String, dynamic> inserted;
+      try {
+        inserted = Map<String, dynamic>.from(
+          await supabase
+              .from('dream_world_land')
+              .insert({
+                'user_id': user.id,
+                'grid_x': gridX,
+                'grid_y': gridY,
+                'position_x': _pendingLandX,
+                'position_y': _pendingLandY,
+              })
+              .select('id, user_id, grid_x, grid_y, position_x, position_y, created_at')
+              .single(),
+        );
+      } catch (_) {
+        inserted = Map<String, dynamic>.from(
+          await supabase
+              .from('dream_world_land')
+              .insert({
+                'user_id': user.id,
+                'grid_x': gridX,
+                'grid_y': gridY,
+              })
+              .select('id, user_id, grid_x, grid_y, created_at')
+              .single(),
+        )
+          ..['position_x'] = _pendingLandX
+          ..['position_y'] = _pendingLandY;
+      }
+      if (mounted) {
+        setState(() {
+          _land = [..._land, Map<String, dynamic>.from(inserted)];
+          _expansionMode = false;
+          _addingLand = false;
+          _pendingLandX = .72;
+          _pendingLandY = .5;
+        });
+      }
+    } catch (_) {
+      if (mounted)
+        setState(() {
+          _addingLand = false;
+          _error = 'That land chunk could not be added.';
+        });
+    }
+  }
+
+  Future<void> _removeSelectedLand() async {
+    final selectedId = _selectedLandId;
+    if (selectedId == null) return;
+    final row = _land.where((value) => '${value['id']}' == selectedId).firstOrNull;
+    if (row == null) return;
+    if (row['grid_x'] == 0 && row['grid_y'] == 0 && row['position_x'] == null) {
+      setState(() => _error = 'The starting land cannot be removed.');
+      return;
+    }
+    final user = currentSupabaseUser;
+    if (user == null) return;
+    try {
+      await supabase
+          .from('dream_world_land')
+          .delete()
+          .eq('id', row['id'])
+          .eq('user_id', user.id);
+      if (mounted) {
+        setState(() {
+          _land = _land.where((value) => '${value['id']}' != selectedId).toList();
+          _selectedLandId = null;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Land could not be removed.');
+    }
   }
 
   static ShopPurchase _copy(
@@ -451,43 +718,155 @@ class _LandPainter extends CustomPainter {
   bool shouldRepaint(covariant _LandPainter old) => false;
 }
 
+class _PendingLand extends StatelessWidget {
+  final double x, y, width, height, canvasWidth, canvasHeight;
+  final void Function(double, double) onMove;
+  const _PendingLand({
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    required this.canvasWidth,
+    required this.canvasHeight,
+    required this.onMove,
+  });
+
+  @override
+  Widget build(BuildContext context) => Positioned(
+    left: x * canvasWidth - width / 2,
+    top: y * canvasHeight - height / 2,
+    child: GestureDetector(
+      onPanUpdate: (details) => onMove(
+        details.delta.dx / canvasWidth,
+        details.delta.dy / canvasHeight,
+      ),
+      child: Opacity(
+        opacity: .72,
+        child: Image.asset(
+          'assets/world/land/dream_land_map.png',
+          width: width,
+          height: height,
+          fit: BoxFit.fill,
+          filterQuality: FilterQuality.none,
+        ),
+      ),
+    ),
+  );
+}
+
+class _LandChunk extends StatelessWidget {
+  final double canvasWidth, canvasHeight;
+  final double chunkWidth, chunkHeight;
+  final double? positionX, positionY;
+  final bool selected;
+  final VoidCallback onSelect;
+  final int minIsoX, maxIsoX, minIsoY, maxIsoY;
+  final int gridX, gridY;
+  const _LandChunk({
+    required this.canvasWidth,
+    required this.canvasHeight,
+    required this.chunkWidth,
+    required this.chunkHeight,
+    this.positionX,
+    this.positionY,
+    this.selected = false,
+    required this.onSelect,
+    required this.minIsoX,
+    required this.maxIsoX,
+    required this.minIsoY,
+    required this.maxIsoY,
+    required this.gridX,
+    required this.gridY,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isoX = gridX - gridY;
+    final isoY = gridX + gridY;
+    final left = positionX != null
+        ? positionX! * canvasWidth - chunkWidth / 2
+        : canvasWidth / 2 - chunkWidth / 2 +
+            (isoX - (minIsoX + maxIsoX) / 2) * chunkWidth / 2;
+    final top = positionY != null
+        ? positionY! * canvasHeight - chunkHeight / 2
+        : canvasHeight / 2 - chunkHeight / 2 +
+            (isoY - (minIsoY + maxIsoY) / 2) * chunkHeight / 2;
+    return Positioned(
+    left: left,
+    top: top,
+    child: GestureDetector(
+      onTap: onSelect,
+      child: Image.asset(
+        'assets/world/land/dream_land_map.png',
+        width: chunkWidth,
+        height: chunkHeight,
+        fit: BoxFit.fill,
+        filterQuality: FilterQuality.none,
+      ),
+    ),
+  );
+  }
+}
+
 class _DraggableObject extends StatelessWidget {
-  static const worldWidth = 960.0;
-  static const worldHeight = 540.0;
+  final double canvasWidth, canvasHeight;
+  final double landWidth;
   final ShopItem item;
   final ShopPurchase purchase;
   final bool selected;
   final VoidCallback onSelect;
   final void Function(double, double) onMove;
   final VoidCallback onEnd;
+  final VoidCallback onCancel;
   final void Function(String) onControl;
   const _DraggableObject({
+    required this.canvasWidth,
+    required this.canvasHeight,
+    required this.landWidth,
     required this.item,
     required this.purchase,
     required this.selected,
     required this.onSelect,
     required this.onMove,
     required this.onEnd,
+    required this.onCancel,
     required this.onControl,
   });
+
+  double get _worldScale {
+    if (item.category == 'Home') return .38;
+    if (item.category == 'Pets') return .10;
+    if (item.category == 'Vehicles') {
+      return {'car', 'supercar'}.contains(item.id) ? .23 : .15;
+    }
+    if (item.category == 'Nature') {
+      if ({'fence', 'flower_path'}.contains(item.id)) return .14;
+      return {'greenhouse', 'campsite', 'fishing_dock', 'pond'}.contains(item.id)
+          ? .15
+          : .09;
+    }
+    return .09;
+  }
   @override
   Widget build(BuildContext c) => Positioned(
-    left: purchase.x * worldWidth - 32,
-    top: purchase.y * worldHeight - 35,
+    left: purchase.x * canvasWidth - 32,
+    top: purchase.y * canvasHeight - 35,
     child: GestureDetector(
       onTap: onSelect,
+      onPanDown: (_) => onSelect(),
+      onPanStart: (_) => onSelect(),
       onPanUpdate: (d) {
-        onSelect();
-        onMove(d.delta.dx / worldWidth, d.delta.dy / worldHeight);
+        onMove(d.delta.dx / canvasWidth, d.delta.dy / canvasHeight);
       },
       onPanEnd: (_) => onEnd(),
+      onPanCancel: onCancel,
       child: Transform.rotate(
         angle: purchase.rotation,
         child: _worldAssetByShopId[item.id] != null
             ? Image.asset(
                 _worldAssetByShopId[item.id]!,
-                width: 210 * purchase.scale,
-                height: 155 * purchase.scale,
+                width: landWidth * _worldScale * purchase.scale,
+                height: landWidth * _worldScale * .74 * purchase.scale,
                 fit: BoxFit.contain,
                 filterQuality: FilterQuality.none,
               )
