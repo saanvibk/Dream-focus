@@ -43,3 +43,9 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Local environments, generated build output, and asset backups
+deepface-env/
+android/build/
+assets/world_backup/
+assets/world_before_checker/
