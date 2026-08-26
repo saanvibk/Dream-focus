@@ -2,6 +2,55 @@ import 'package:flutter/material.dart';
 import 'models/shop_item.dart';
 import 'services/shop_storage.dart';
 
+const Map<String, String> _shopAssetByItemId = {
+  // HOMES
+  'cozy_cabin': 'assets/world/homes/cozy_cabin_left.png',
+  'bungalow': 'assets/world/homes/bungalow_left.png',
+  'fountain': 'assets/world/homes/fountain.png',
+  'gazebo': 'assets/world/homes/gazebo_left.png',
+  'greenhouse': 'assets/world/homes/greenhouse.png',
+  'windmill': 'assets/world/homes/windmill.png',
+
+  // VEHICLES
+  'bicycle': 'assets/world/vehicles/bicycle.png',
+  'bike': 'assets/world/vehicles/bike_left.png',
+  'car': 'assets/world/vehicles/car_left.png',
+  'supercar': 'assets/world/vehicles/supercar_left.png',
+
+  // PETS
+  'bird': 'assets/world/pets/bird.png',
+  'butterfly': 'assets/world/pets/butterfly.png',
+  'cat': 'assets/world/pets/cat_standing.png',
+  'dog': 'assets/world/pets/dog.png',
+  'duck': 'assets/world/pets/duck_left.png',
+  'frog': 'assets/world/pets/frog_left.png',
+  'rabbit': 'assets/world/pets/rabbit.png',
+  'bee': 'assets/world/pets/bee.png',
+  'squirrel': 'assets/world/pets/squirrel.png',
+
+  // DECOR
+  'barrel': 'assets/world/decor/Barrel.png',
+  'bench': 'assets/world/decor/bench_left.png',
+  'crate': 'assets/world/decor/crate_left.png',
+  'hammock': 'assets/world/decor/hammock_left.png',
+  'lamp_post': 'assets/world/decor/lamp_post_left.png',
+  'mailbox': 'assets/world/decor/mailbox_left.png',
+  'picnic_setup': 'assets/world/decor/picnic_setup.png',
+  'signpost': 'assets/world/decor/signpost_left.png',
+  'swing': 'assets/world/decor/swing.png',
+
+  // NATURE
+  'campsite': 'assets/world/nature/campsite_left.png',
+  'fence': 'assets/world/nature/fence.png',
+  'fishing_dock': 'assets/world/nature/fishing_dock_left.png',
+  'flower_path': 'assets/world/nature/flower_path.png',
+  'logs': 'assets/world/nature/logs_left.png',
+  'pond': 'assets/world/nature/pond.png',
+  'rocks': 'assets/world/nature/rocks.png',
+  'stump': 'assets/world/nature/stump.png',
+  'trunk': 'assets/world/nature/trunk.png',
+};
+
 class ShopPage extends StatefulWidget {
   final int balance;
   final ValueChanged<int> onBalanceChanged;
@@ -15,6 +64,14 @@ class ShopPage extends StatefulWidget {
 }
 
 class _ShopPageState extends State<ShopPage> {
+  static const _shopCategories = ['Home', 'Vehicles', 'Pets', 'Nature'];
+  static const _shopItemIds = {
+    'bungalow', 'cozy_cabin', 'fountain', 'gazebo', 'greenhouse', 'windmill',
+    'bicycle', 'bike', 'car', 'supercar',
+    'dog', 'cat', 'golden_retriever',
+    'campsite', 'fence', 'fishing_dock', 'flower_path', 'logs', 'pond',
+    'rocks', 'stump', 'trunk',
+  };
   final storage = ShopStorage();
   List<ShopPurchase> purchases = [];
   List<ShopItem> catalog = [];
@@ -72,6 +129,28 @@ class _ShopPageState extends State<ShopPage> {
     return null;
   }
 
+  Widget _itemImage(ShopItem item, {double height = 96}) {
+    final asset = _shopAssetByItemId[item.id];
+    if (asset == null) {
+      return SizedBox(
+        height: height,
+        width: double.infinity,
+        child: Center(
+          child: Text(item.icon, style: const TextStyle(fontSize: 38)),
+        ),
+      );
+    }
+    return SizedBox(
+      height: height,
+      width: double.infinity,
+      child: Image.asset(
+        asset,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.none,
+      ),
+    );
+  }
+
   Future<void> buy(ShopItem item) async {
     if (purchases.any((p) => p.itemId == item.id)) {
       setState(() => message = 'Already owned');
@@ -125,11 +204,9 @@ class _ShopPageState extends State<ShopPage> {
 
   @override
   Widget build(BuildContext context) {
-    final categories = [
-      'All',
-      ...{for (final i in shopCatalog) i.category},
-    ];
+    final categories = ['All', ..._shopCategories];
     final visible = shopCatalog
+        .where((i) => _shopItemIds.contains(i.id))
         .where((i) => category == 'All' || i.category == category)
         .toList();
     return Column(
@@ -210,7 +287,7 @@ class _ShopPageState extends State<ShopPage> {
             physics: const NeverScrollableScrollPhysics(),
             gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
               maxCrossAxisExtent: 260,
-              mainAxisExtent: 300,
+              mainAxisExtent: 340,
               crossAxisSpacing: 16,
               mainAxisSpacing: 16,
             ),
@@ -221,21 +298,11 @@ class _ShopPageState extends State<ShopPage> {
               return Card(
                 child: Padding(
                   padding: const EdgeInsets.all(18),
-                  child: Column(
+                  child: SingleChildScrollView(
+                    child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (i.id == 'cozy_cabin')
-                        SizedBox(
-                          height: 76,
-                          width: double.infinity,
-                          child: Image.asset(
-                            'assets/world/homes/cozy_cabin.png',
-                            fit: BoxFit.contain,
-                            filterQuality: FilterQuality.none,
-                          ),
-                        )
-                      else
-                        Text(i.icon, style: const TextStyle(fontSize: 38)),
+                      _itemImage(i),
                       const SizedBox(height: 8),
                       Text(
                         i.name,
@@ -257,7 +324,7 @@ class _ShopPageState extends State<ShopPage> {
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      const Spacer(),
+                      const SizedBox(height: 8),
                       Text(
                         '🪙 ${i.price}',
                         style: const TextStyle(fontWeight: FontWeight.w700),
@@ -281,6 +348,7 @@ class _ShopPageState extends State<ShopPage> {
                     ],
                   ),
                 ),
+                ),
               );
             },
           ),
@@ -299,9 +367,21 @@ class _ShopPageState extends State<ShopPage> {
           for (final p in purchases)
             if (item(p.itemId) != null)
               ListTile(
-                leading: Text(
-                  item(p.itemId)!.icon,
-                  style: const TextStyle(fontSize: 24),
+                leading: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: _shopAssetByItemId[p.itemId] == null
+                      ? Center(
+                          child: Text(
+                            item(p.itemId)!.icon,
+                            style: const TextStyle(fontSize: 24),
+                          ),
+                        )
+                      : Image.asset(
+                          _shopAssetByItemId[p.itemId]!,
+                          fit: BoxFit.contain,
+                          filterQuality: FilterQuality.none,
+                        ),
                 ),
                 title: Text(item(p.itemId)!.name),
                 subtitle: Text(

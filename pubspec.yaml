@@ -56,6 +56,12 @@ flutter:
 
   assets:
     - assets/world/
+    - assets/world/homes/
+    - assets/world/vehicles/
+    - assets/world/pets/
+    - assets/world/nature/
+    - assets/world/decor/
+    - assets/world/land/
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in
