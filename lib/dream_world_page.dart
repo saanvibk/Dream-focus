@@ -49,6 +49,7 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
   String? _selected;
   bool _loading = true;
   String? _error;
+  String? _message;
   double _zoom = 1;
   bool _expansionMode = false;
   bool _addingLand = false;
@@ -71,10 +72,20 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
     try {
       final user = currentSupabaseUser;
       if (user == null) throw StateError('Authentication required.');
-      final land = await _loadLand(user.id);
-      final catalog = await _storage.loadCatalog();
+      List<Map<String, dynamic>> land = [];
+      try {
+        land = await _loadLand(user.id);
+      } catch (error) {
+        print('DREAM_WORLD_LAND_LOAD_FAILED user=${user.id} error=$error');
+      }
+      List<ShopItem> catalog;
+      try {
+        catalog = await _storage.loadCatalog();
+      } catch (error) {
+        print('DREAM_WORLD_CATALOG_LOAD_FAILED error=$error');
+        catalog = shopCatalog;
+      }
       var purchases = await _storage.loadDreamWorldPurchases();
-      purchases = await _ensureDreamWorldPlacements(purchases);
       for (final purchase in purchases) {
         final asset = _worldAssetByShopId[purchase.itemId];
         print('DREAM_WORLD_ASSET item_id=${purchase.itemId} path=${asset ?? 'UNMAPPED'}');
@@ -86,7 +97,8 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
           _items = purchases;
           _loading = false;
         });
-    } catch (_) {
+    } catch (error) {
+      print('DREAM_WORLD_LOAD_FAILED error=$error');
       if (mounted)
         setState(() {
           _loading = false;
@@ -115,37 +127,19 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
     return rows.map((row) => Map<String, dynamic>.from(row)).toList();
   }
 
-  Future<List<ShopPurchase>> _ensureDreamWorldPlacements(
-    List<ShopPurchase> purchases,
-  ) async {
-    final user = currentSupabaseUser;
-    if (user == null || purchases.isEmpty) return purchases;
-    final rows = await supabase
-        .from('dream_world_items')
-        .select('item_id')
-        .eq('user_id', user.id);
-    final placedIds = {
-      for (final row in rows) row['item_id'] as String,
-    };
-    for (final purchase in purchases) {
-      if (placedIds.contains(purchase.itemId)) continue;
-      await _storage.savePlacement(
-        _copy(purchase, x: .5, y: .5, isPlaced: true),
-      );
-    }
-    return _storage.loadDreamWorldPurchases();
-  }
-
   ShopItem? _item(String id) => _catalog.where((i) => i.id == id).firstOrNull;
-  ShopPurchase? _purchase(String id) =>
-      _items.where((p) => p.itemId == id).firstOrNull;
+  String _instanceKey(ShopPurchase p) => p.placementId ?? p.itemId;
+  ShopPurchase? _purchase(String key) =>
+      _items.where((p) => _instanceKey(p) == key).firstOrNull;
   void _change(
-    String id,
+    String key,
     ShopPurchase Function(ShopPurchase) edit, {
     bool save = true,
   }) {
-    final i = _items.indexWhere((p) => p.itemId == id);
-    if (i < 0) return;
+    final i = _items.indexWhere((p) => _instanceKey(p) == key);
+    if (i < 0) {
+      return;
+    }
     final next = edit(_items[i]);
     setState(() => _items[i] = next);
     if (save)
@@ -155,6 +149,7 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
   }
 
   ShopPurchase _default(ShopPurchase p, int index) => ShopPurchase(
+    placementId: p.placementId,
     itemId: p.itemId,
     price: p.price,
     purchasedAt: p.purchasedAt,
@@ -202,12 +197,11 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
     final owned = _items.where((p) => _item(p.itemId) != null).toList();
     final placed = owned.where((p) => p.isPlaced).toList()
       ..sort((a, b) => a.y.compareTo(b.y));
-    final unplaced = owned.where((p) => !p.isPlaced).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'Dream Farm',
+          'Dream World',
           style: TextStyle(
             fontSize: 30,
             fontWeight: FontWeight.w900,
@@ -236,44 +230,20 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
         const SizedBox(height: 18),
         Card(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            padding: const EdgeInsets.all(14),
+            child: Row(
               children: [
+                Icon(Icons.location_city, color: _violet),
+                const SizedBox(width: 10),
                 const Text(
-                  'Your homestead',
+                  'Build your own city',
                   style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19),
-                ),
-                const SizedBox(height: 4),
-                Wrap(
-                  alignment: WrapAlignment.start,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 4,
-                  runSpacing: 4,
-                  children: [
-              IconButton(
-                constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-                padding: EdgeInsets.zero,
-                onPressed: _zoom > .1 ? () => _setZoom(_zoom - .1) : null,
-                icon: const Icon(Icons.remove),
-              ),
-              Text('${(_zoom * 100).round()}%'),
-              IconButton(
-                constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-                padding: EdgeInsets.zero,
-                onPressed: _zoom < 2.4 ? () => _setZoom(_zoom + .1) : null,
-                icon: const Icon(Icons.add),
-              ),
-              TextButton(
-                onPressed: () => _setZoom(1),
-                child: const Text('Reset View'),
-              ),
-                  ],
                 ),
               ],
             ),
           ),
         ),
+        const SizedBox(height: 22),
         LayoutBuilder(
           builder: (context, constraints) {
             final canvasHeight = constraints.maxWidth < 600 ? 360.0 : 520.0;
@@ -325,7 +295,8 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
                             clipBehavior: Clip.none,
                             children: [
                               for (final p in placed)
-                                if (_item(p.itemId) != null)
+                                if (_item(p.itemId) != null &&
+                                    _worldAssetByShopId[p.itemId] != null)
                                   _DraggableObject(
                                     canvasWidth: constraints.maxWidth,
                                     canvasHeight: constraints.maxWidth < 600 ? 360 : 520,
@@ -335,35 +306,44 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
                                     ),
                                     item: _item(p.itemId)!,
                                     purchase: p,
-                                    selected: _selected == p.itemId,
-                                    onSelect: () =>
-                                        _beginObjectDrag(p.itemId),
+                                    selected: _selected == _instanceKey(p),
+                                    onSelect: () => setState(() => _selected = _instanceKey(p)),
+                                    onDragStart: () => _beginObjectDrag(_instanceKey(p)),
                                     onMove: (dx, dy) {
-                                      if (_activeDragItemId != p.itemId) return;
+                                      final key = _instanceKey(p);
+                                      final cameraScale = _camera.value
+                                          .getMaxScaleOnAxis()
+                                          .clamp(.1, 2.4)
+                                          .toDouble();
                                       _change(
-                                        p.itemId,
+                                        key,
                                         (old) => _copy(
                                           old,
-                                          x: old.x + dx,
-                                          y: old.y + dy,
+                                          x: old.x + dx /
+                                              (cameraScale * constraints.maxWidth),
+                                          y: old.y + dy /
+                                              (cameraScale * canvasHeight),
                                         ),
                                         save: false,
                                       );
                                     },
-                                    onEnd: () {
-                                      if (_activeDragItemId != p.itemId) return;
-                                      final latest = _purchase(p.itemId);
-                                      if (latest != null)
-                                        _storage.savePlacement(latest);
-                                      setState(() => _activeDragItemId = null);
-                                    },
-                                    onCancel: () => setState(() {
-                                      if (_activeDragItemId == p.itemId) {
-                                        _activeDragItemId = null;
+                                    onEnd: () async {
+                                      final key = _instanceKey(p);
+                                      final latest = _purchase(key);
+                                      if (latest != null) {
+                                        try {
+                                          await _storage.savePlacementPosition(latest);
+                                        } catch (_) {
+                                          if (mounted) {
+                                            setState(() => _error = 'Object position could not be saved.');
+                                          }
+                                        }
                                       }
-                                    }),
+                                      if (mounted) setState(() => _activeDragItemId = null);
+                                    },
+                                    onCancel: () => setState(() => _activeDragItemId = null),
                                     onControl: (kind) =>
-                                        _control(p.itemId, kind),
+                                        _control(_instanceKey(p), kind),
                                   ),
                             ],
                           ),
@@ -395,19 +375,19 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
         if (owned.isEmpty) _Empty(onVisitShop: widget.onVisitShop),
         if (_selected != null &&
             _purchase(_selected!) != null &&
-            _item(_selected!) != null)
+            _item(_purchase(_selected!)!.itemId) != null)
           _Panel(
-            item: _item(_selected!)!,
+            item: _item(_purchase(_selected!)!.itemId)!,
             purchase: _purchase(_selected!)!,
             onClose: () => setState(() => _selected = null),
             onControl: (kind) => _control(_selected!, kind),
+            onDelete: () => _deleteSelected(_selected!),
           ),
-        _OwnedPanel(
-          items: unplaced,
-          catalog: _catalog,
-          onPlace: (p) =>
-              _change(p.itemId, (old) => _default(old, _items.indexOf(old))),
-        ),
+        if (_message != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(_message!, style: const TextStyle(color: Colors.green)),
+          ),
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
@@ -428,11 +408,11 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
     );
   }
 
-  void _beginObjectDrag(String itemId) {
-    if (_activeDragItemId != null && _activeDragItemId != itemId) return;
+  void _beginObjectDrag(String key) {
+    if (_activeDragItemId != null && _activeDragItemId != key) return;
     setState(() {
-      _activeDragItemId = itemId;
-      _selected = itemId;
+      _activeDragItemId = key;
+      _selected = key;
     });
   }
 
@@ -536,6 +516,7 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
     double? scale,
     bool? isPlaced,
   }) => ShopPurchase(
+    placementId: p.placementId,
     itemId: p.itemId,
     price: p.price,
     purchasedAt: p.purchasedAt,
@@ -552,13 +533,15 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
       _change(id, (o) => _copy(o, rotation: o.rotation + math.pi / 8));
     if (kind == 'resize')
       _change(id, (o) => _copy(o, scale: (o.scale + .15).clamp(.7, 1.8)));
+    if (kind == 'minimize')
+      _change(id, (o) => _copy(o, scale: (o.scale - .15).clamp(.7, 1.8)));
     if (kind == 'remove') {
       _storage
-          .removeFromWorld(id)
+          .removeFromWorld(p)
           .then((_) {
             if (mounted) {
               setState(() {
-                final i = _items.indexWhere((item) => item.itemId == id);
+                final i = _items.indexWhere((item) => _instanceKey(item) == id);
                 if (i >= 0) _items[i] = _copy(_items[i], isPlaced: false);
                 _selected = null;
               });
@@ -573,10 +556,40 @@ class _DreamWorldPageState extends State<DreamWorldPage> {
     }
   }
 
+  Future<void> _deleteSelected(String key) async {
+    final purchase = _purchase(key);
+    if (purchase == null) return;
+    final item = _item(purchase.itemId);
+    if (item == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text('Delete ${item.name}?'),
+        content: Text('Your ${purchase.price} coins will be refunded.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final result = await _storage.deleteDreamWorldItem(purchase);
+      if (!mounted) return;
+      setState(() {
+        _items.removeWhere((value) => _instanceKey(value) == key);
+        _selected = null;
+        _message = 'Deleted ${item.name}. ${result.refund} coins refunded.';
+      });
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Item could not be deleted.');
+    }
+  }
+
   Future<void> _reset() async {
     for (var i = 0; i < _items.length; i++) {
       final n = _default(_items[i], i);
-      _change(_items[i].itemId, (_) => n);
+      _change(_instanceKey(_items[i]), (_) => n);
     }
   }
 }
@@ -736,6 +749,7 @@ class _PendingLand extends StatelessWidget {
     left: x * canvasWidth - width / 2,
     top: y * canvasHeight - height / 2,
     child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onPanUpdate: (details) => onMove(
         details.delta.dx / canvasWidth,
         details.delta.dy / canvasHeight,
@@ -815,6 +829,7 @@ class _DraggableObject extends StatelessWidget {
   final ShopPurchase purchase;
   final bool selected;
   final VoidCallback onSelect;
+  final VoidCallback onDragStart;
   final void Function(double, double) onMove;
   final VoidCallback onEnd;
   final VoidCallback onCancel;
@@ -827,6 +842,7 @@ class _DraggableObject extends StatelessWidget {
     required this.purchase,
     required this.selected,
     required this.onSelect,
+    required this.onDragStart,
     required this.onMove,
     required this.onEnd,
     required this.onCancel,
@@ -848,99 +864,37 @@ class _DraggableObject extends StatelessWidget {
     return .09;
   }
   @override
-  Widget build(BuildContext c) => Positioned(
-    left: purchase.x * canvasWidth - 32,
-    top: purchase.y * canvasHeight - 35,
-    child: GestureDetector(
-      onTap: onSelect,
-      onPanDown: (_) => onSelect(),
-      onPanStart: (_) => onSelect(),
-      onPanUpdate: (d) {
-        onMove(d.delta.dx / canvasWidth, d.delta.dy / canvasHeight);
-      },
-      onPanEnd: (_) => onEnd(),
-      onPanCancel: onCancel,
-      child: Transform.rotate(
-        angle: purchase.rotation,
-        child: _worldAssetByShopId[item.id] != null
-            ? Image.asset(
-                _worldAssetByShopId[item.id]!,
-                width: landWidth * _worldScale * purchase.scale,
-                height: landWidth * _worldScale * .74 * purchase.scale,
-                fit: BoxFit.contain,
-                filterQuality: FilterQuality.none,
-              )
-            : CustomPaint(
-                size: Size(156 * purchase.scale, 140 * purchase.scale),
-                painter: _SmallApartmentPainter(selected: selected),
-              ),
+  Widget build(BuildContext c) {
+    final width = landWidth * _worldScale * purchase.scale;
+    final height = width * .74;
+    return Positioned(
+      left: purchase.x * canvasWidth - width / 2,
+      top: purchase.y * canvasHeight - height / 2,
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) => onDragStart(),
+        onPointerMove: (event) {
+          if (event.delta != Offset.zero) onMove(event.delta.dx, event.delta.dy);
+        },
+        onPointerUp: (_) => onEnd(),
+        onPointerCancel: (_) => onCancel(),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onSelect,
+          child: Transform.rotate(
+            angle: purchase.rotation,
+            child: Image.asset(
+              _worldAssetByShopId[item.id]!,
+              width: width,
+              height: height,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.none,
+            ),
+          ),
+        ),
       ),
-    ),
-  );
-}
-
-/// Original pixel sprite for the first production world object. The canvas is
-/// transparent; every mark is a crisp pixel block in the shared world palette.
-class _SmallApartmentPainter extends CustomPainter {
-  final bool selected;
-  const _SmallApartmentPainter({required this.selected});
-  @override
-  void paint(Canvas c, Size s) {
-    final k = s.width / 156;
-    final p = Paint()..isAntiAlias = false;
-    if (selected) {
-      p.color = const Color(0xFFFAE58A);
-      c.drawRect(Rect.fromLTWH(12 * k, 6 * k, 132 * k, 126 * k), p);
-    }
-    p.color = const Color(0x553C352B);
-    c.drawRect(Rect.fromLTWH(18 * k, 116 * k, 116 * k, 13 * k), p);
-    // Side wall and front wall, with a stepped 3/4 silhouette.
-    p.color = const Color(0xFFB96F4C);
-    c.drawRect(Rect.fromLTWH(32 * k, 42 * k, 82 * k, 72 * k), p);
-    p.color = const Color(0xFFD79A62);
-    c.drawRect(Rect.fromLTWH(20 * k, 52 * k, 82 * k, 62 * k), p);
-    // Roof planes.
-    p.color = const Color(0xFF713F3D);
-    final roof = Path()
-      ..moveTo(14 * k, 53 * k)
-      ..lineTo(57 * k, 18 * k)
-      ..lineTo(126 * k, 38 * k)
-      ..lineTo(97 * k, 62 * k)
-      ..close();
-    c.drawPath(roof, p);
-    p.color = const Color(0xFF96504A);
-    c.drawPath(
-      Path()
-        ..moveTo(57 * k, 18 * k)
-        ..lineTo(137 * k, 45 * k)
-        ..lineTo(126 * k, 61 * k)
-        ..lineTo(97 * k, 62 * k)
-        ..close(),
-      p,
     );
-    // Door, windows, and bright trim.
-    p.color = const Color(0xFF4B3A43);
-    c.drawRect(Rect.fromLTWH(52 * k, 78 * k, 22 * k, 36 * k), p);
-    p.color = const Color(0xFFF1C979);
-    c.drawRect(Rect.fromLTWH(57 * k, 83 * k, 12 * k, 25 * k), p);
-    for (final x in [27.0, 80.0]) {
-      p.color = const Color(0xFFF0D98F);
-      c.drawRect(Rect.fromLTWH(x * k, 67 * k, 25 * k, 22 * k), p);
-      p.color = const Color(0xFF6CB4BD);
-      c.drawRect(Rect.fromLTWH((x + 4) * k, 71 * k, 17 * k, 14 * k), p);
-      p.color = const Color(0xFFDBB66A);
-      c.drawRect(Rect.fromLTWH((x + 12) * k, 71 * k, 3 * k, 14 * k), p);
-    }
-    // Tiny chimney and roof highlight pixels.
-    p.color = const Color(0xFF6A4540);
-    c.drawRect(Rect.fromLTWH(91 * k, 27 * k, 12 * k, 22 * k), p);
-    p.color = const Color(0xFFE2A36A);
-    c.drawRect(Rect.fromLTWH(23 * k, 56 * k, 6 * k, 4 * k), p);
   }
-
-  @override
-  bool shouldRepaint(covariant _SmallApartmentPainter old) =>
-      old.selected != selected;
 }
 
 class _Panel extends StatelessWidget {
@@ -948,11 +902,13 @@ class _Panel extends StatelessWidget {
   final ShopPurchase purchase;
   final VoidCallback onClose;
   final void Function(String) onControl;
+  final VoidCallback onDelete;
   const _Panel({
     required this.item,
     required this.purchase,
     required this.onClose,
     required this.onControl,
+    required this.onDelete,
   });
   @override
   Widget build(BuildContext c) => Card(
@@ -977,8 +933,14 @@ class _Panel extends StatelessWidget {
             icon: const Icon(Icons.zoom_in),
           ),
           IconButton(
-            onPressed: () => onControl('remove'),
-            icon: const Icon(Icons.visibility_off_outlined),
+            onPressed: () => onControl('minimize'),
+            icon: const Icon(Icons.zoom_out),
+            tooltip: 'Minimize',
+          ),
+          TextButton.icon(
+            onPressed: onDelete,
+            icon: const Icon(Icons.delete_outline),
+            label: Text('Delete ${item.name}'),
           ),
           IconButton(onPressed: onClose, icon: const Icon(Icons.close)),
         ],

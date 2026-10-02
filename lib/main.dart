@@ -6,6 +6,7 @@ import 'models/focus_session.dart';
 import 'services/focus_statistics.dart';
 import 'services/focus_storage.dart';
 import 'progress_page.dart';
+import 'progress_overview_page.dart';
 import 'profile_page.dart';
 import 'goals_page.dart';
 import 'achievements_page.dart';
@@ -17,18 +18,20 @@ import 'auth_pages.dart';
 import 'services/supabase_config.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-const ink = Color(0xFF172A3A);
-const muted = Color(0xFF718096);
-const surface = Color(0xFFF7F9FC);
-const lavender = Color(0xFFEDE9FE);
-const violet = Color(0xFF7C5CFC);
-const mint = Color(0xFFDDF7ED);
+const ink = Color(0xFF18352A);
+const muted = Color(0xFF5F7164);
+const surface = Color(0xFFF5F0E6);
+const lavender = Color(0xFFD9E7C5);
+const violet = Color(0xFF2D6648);
+const mint = Color(0xFFDDE9C8);
 
 int coinsFor(Duration focusedTime) => focusedTime.inSeconds ~/ 60 * 3;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  debugPrint('[AUTH_DEBUG] Supabase initialization started');
   await Supabase.initialize(url: supabaseUrl, publishableKey: supabasePublishableKey);
+  debugPrint('[AUTH_DEBUG] Supabase initialization completed');
   runApp(const DreamFocusApp());
 }
 
@@ -46,7 +49,12 @@ class _DreamFocusAppState extends State<DreamFocusApp> {
   @override
   void initState() {
     super.initState();
-    try { _authSubscription = supabase.auth.onAuthStateChange.listen((_) => setState(() {})); } catch (_) {}
+    try {
+      _authSubscription = supabase.auth.onAuthStateChange.listen((state) {
+        debugPrint('[AUTH_DEBUG] onAuthStateChange: event=${state.event}, userExists=${state.session?.user != null}, sessionExists=${state.session != null}');
+        setState(() {});
+      });
+    } catch (_) {}
   }
 
   @override
@@ -62,6 +70,34 @@ class _DreamFocusAppState extends State<DreamFocusApp> {
         scaffoldBackgroundColor: surface,
         colorScheme: ColorScheme.fromSeed(seedColor: violet),
         fontFamily: 'Arial',
+        cardTheme: CardThemeData(
+          color: const Color(0xFFFFFCF4),
+          elevation: 0,
+          margin: EdgeInsets.zero,
+          shape: const RoundedRectangleBorder(
+            side: BorderSide(color: ink, width: 2),
+            borderRadius: BorderRadius.all(Radius.circular(6)),
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: violet,
+            foregroundColor: Colors.white,
+            shape: const RoundedRectangleBorder(
+              side: BorderSide(color: ink, width: 2),
+              borderRadius: BorderRadius.all(Radius.circular(5)),
+            ),
+          ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: ink,
+            side: const BorderSide(color: ink, width: 2),
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.all(Radius.circular(5)),
+            ),
+          ),
+        ),
       ),
       darkTheme: ThemeData(
         useMaterial3: true,
@@ -196,7 +232,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 : _showProfile
                 ? ProfilePage(sessions: _sessions, balance: _balance, onViewAllSessions: () => setState(() { _showProfile = false; _showProgress = false; }))
                 : _showProgress
-                ? ProgressPage(sessions: _sessions)
+                ? ProgressOverviewPage(sessions: _sessions)
                 : _MainContent(
                     sessions: _sessions,
                     balance: _balance,
@@ -215,7 +251,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   ),
           ),
         );
-        print('SCAFFOLD_BODY_BUILT mobile=$mobile page=${_showShop ? 'Shop' : _showDreamWorld ? 'Dream Life' : _showProgress ? 'Progress' : _showGoals ? 'Goals' : _showAchievements ? 'Achievements' : _showProfile ? 'Profile' : 'Home'} auth=${widget.user != null}');
+              print('SCAFFOLD_BODY_BUILT mobile=$mobile page=${_showShop ? 'Shop' : _showDreamWorld ? 'Dream World' : _showProgress ? 'Progress' : _showGoals ? 'Goals' : _showAchievements ? 'Achievements' : _showProfile ? 'Profile' : 'Home'} auth=${widget.user != null}');
         return Scaffold(
           key: _scaffoldKey,
           appBar: mobile ? AppBar(
@@ -284,7 +320,7 @@ class _DashboardPageState extends State<DashboardPage> {
               onGoals: () { if (widget.user == null) { _showAuthPrompt('Goals'); return; } setState(() { _showGoals = true; _showProgress = false; _showProfile = false; _showAchievements = false; _showShop = false; _showDreamWorld = false; }); },
               onAchievements: () { if (widget.user == null) { _showAuthPrompt('Achievements'); return; } setState(() { _showAchievements = true; _showGoals = false; _showProgress = false; _showProfile = false; _showShop = false; _showDreamWorld = false; }); },
               onShop: () { if (widget.user == null) { _showAuthPrompt('Shop'); return; } setState(() { _showShop = true; _showAchievements = false; _showGoals = false; _showProgress = false; _showProfile = false; _showDreamWorld = false; }); },
-              onDreamWorld: () { if (widget.user == null) { _showAuthPrompt('Dream Life'); return; } setState(() { _showDreamWorld = true; _showShop = false; _showAchievements = false; _showGoals = false; _showProgress = false; _showProfile = false; }); },
+              onDreamWorld: () { if (widget.user == null) { _showAuthPrompt('Dream World'); return; } setState(() { _showDreamWorld = true; _showShop = false; _showAchievements = false; _showGoals = false; _showProgress = false; _showProfile = false; }); },
             ),
             Expanded(child: content),
           ]),
@@ -301,7 +337,7 @@ class _DashboardPageState extends State<DashboardPage> {
   void _selectGoals() { if (widget.user == null) { _showAuthPrompt('Goals'); return; } setState(() { _showGoals = true; _showProgress = false; _showProfile = false; _showAchievements = false; _showShop = false; _showDreamWorld = false; }); _closeMobile(); }
   void _selectAchievements() { if (widget.user == null) { _showAuthPrompt('Achievements'); return; } setState(() { _showAchievements = true; _showGoals = false; _showProgress = false; _showProfile = false; _showShop = false; _showDreamWorld = false; }); _closeMobile(); }
   void _selectShop() { if (widget.user == null) { _showAuthPrompt('Shop'); return; } setState(() { _showShop = true; _showAchievements = false; _showGoals = false; _showProgress = false; _showProfile = false; _showDreamWorld = false; }); _closeMobile(); }
-  void _selectDreamWorld() { if (widget.user == null) { _showAuthPrompt('Dream Life'); return; } setState(() { _showDreamWorld = true; _showShop = false; _showAchievements = false; _showGoals = false; _showProgress = false; _showProfile = false; }); _closeMobile(); }
+  void _selectDreamWorld() { if (widget.user == null) { _showAuthPrompt('Dream World'); return; } setState(() { _showDreamWorld = true; _showShop = false; _showAchievements = false; _showGoals = false; _showProgress = false; _showProfile = false; }); _closeMobile(); }
 
   void _showAuthPrompt(String destination) {
     _pendingDestination = destination;
@@ -352,7 +388,7 @@ class _MobileDrawer extends StatelessWidget {
       _DrawerItem(Icons.bar_chart_rounded, 'Progress', onProgress),
       _DrawerItem(Icons.flag_outlined, 'Goals', onGoals),
       _DrawerItem(Icons.shopping_bag_outlined, 'Shop', onShop),
-      _DrawerItem(Icons.auto_awesome_rounded, 'Dream Life', onDreamWorld),
+      _DrawerItem(Icons.auto_awesome_rounded, 'Dream World', onDreamWorld),
       _DrawerItem(Icons.emoji_events_outlined, 'Achievements', onAchievements),
       _DrawerItem(Icons.person_outline_rounded, 'Profile', onProfile),
       const Divider(height: 32),
@@ -471,7 +507,7 @@ class _Sidebar extends StatelessWidget {
             selected: progressSelected,
             onTap: onProgress,
           ),
-          _NavItem(Icons.auto_awesome_rounded, 'Dream Life', selected: dreamWorldSelected, onTap: onDreamWorld),
+          _NavItem(Icons.auto_awesome_rounded, 'Dream World', selected: dreamWorldSelected, onTap: onDreamWorld),
           _NavItem(Icons.flag_outlined, 'Goals', selected: goalsSelected, onTap: onGoals),
           _NavItem(Icons.emoji_events_outlined, 'Achievements', selected: achievementsSelected, onTap: onAchievements),
           _NavItem(Icons.shopping_bag_outlined, 'Shop', selected: shopSelected, onTap: onShop),
@@ -525,15 +561,16 @@ class _NavItem extends StatelessWidget {
     margin: const EdgeInsets.only(bottom: 8),
     decoration: BoxDecoration(
       color: selected ? lavender : Colors.transparent,
-      borderRadius: BorderRadius.circular(12),
+      border: selected ? Border.all(color: ink, width: 2) : null,
+      borderRadius: BorderRadius.circular(5),
     ),
     child: Material(
       color: Colors.transparent,
       child: ListTile(
         dense: true,
         leading: Icon(icon, color: selected ? violet : muted, size: 21),
-        title: Text(label, style: TextStyle(color: selected ? violet : muted, fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    title: Text(label, style: TextStyle(color: selected ? violet : muted, fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
         onTap: onTap ?? () {},
       ),
     ),
@@ -630,10 +667,10 @@ class _MainContent extends StatelessWidget {
           width: double.infinity,
           padding: const EdgeInsets.all(28),
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFF7257F5), Color(0xFF9B7BFF)],
-            ),
-            borderRadius: BorderRadius.circular(24),
+            color: violet,
+            border: Border.all(color: ink, width: 2),
+            boxShadow: const [BoxShadow(color: ink, offset: Offset(5, 5))],
+            borderRadius: BorderRadius.circular(6),
           ),
           child: Flex(
             direction: mobile ? Axis.vertical : Axis.horizontal,
@@ -779,7 +816,7 @@ class _MainContent extends StatelessWidget {
                     OutlinedButton.icon(
                       onPressed: onDreamWorld,
                       icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                      label: const Text('Explore Dream Life'),
+                      label: const Text('Explore Dream World'),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: violet,
                         side: const BorderSide(color: Color(0xFFDCD5FF)),

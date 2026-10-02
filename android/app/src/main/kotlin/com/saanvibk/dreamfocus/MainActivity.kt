@@ -1,4 +1,4 @@
-package com.example.dreamfocus
+package com.saanvibk.dreamfocus
 
 import io.flutter.embedding.android.FlutterActivity
 

@@ -152,10 +152,6 @@ class _ShopPageState extends State<ShopPage> {
   }
 
   Future<void> buy(ShopItem item) async {
-    if (purchases.any((p) => p.itemId == item.id)) {
-      setState(() => message = 'Already owned');
-      return;
-    }
     if (widget.balance < item.price) {
       setState(
         () => message = 'Not enough coins\nFocus more to unlock this item.',
@@ -166,7 +162,7 @@ class _ShopPageState extends State<ShopPage> {
       context: context,
       builder: (_) => AlertDialog(
         title: Text('Purchase ${item.name}?'),
-        content: Text('This will cost ${item.price} coins.'),
+        content: Text('Cost: ${item.price}'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -186,7 +182,7 @@ class _ShopPageState extends State<ShopPage> {
       if (mounted) {
         setState(() {
           purchases = latest;
-          message = null;
+          message = 'Successfully bought ${item.name}!';
         });
         widget.onBalanceChanged(newBalance);
       }
@@ -293,8 +289,7 @@ class _ShopPageState extends State<ShopPage> {
             ),
             itemCount: visible.length,
             itemBuilder: (_, index) {
-              final i = visible[index],
-                  owned = purchases.any((p) => p.itemId == i.id);
+              final i = visible[index];
               return Card(
                 child: Padding(
                   padding: const EdgeInsets.all(18),
@@ -332,18 +327,12 @@ class _ShopPageState extends State<ShopPage> {
                       const SizedBox(height: 8),
                       SizedBox(
                         width: double.infinity,
-                        child: owned
-                            ? OutlinedButton.icon(
-                                onPressed: null,
-                                icon: const Icon(Icons.check),
-                                label: const Text('Owned'),
-                              )
-                            : FilledButton(
-                                onPressed: widget.balance < i.price
-                                    ? null
-                                    : () => buy(i),
-                                child: const Text('Purchase'),
-                              ),
+                        child: FilledButton(
+                          onPressed: widget.balance < i.price
+                              ? null
+                              : () => buy(i),
+                          child: const Text('Purchase'),
+                        ),
                       ),
                     ],
                   ),

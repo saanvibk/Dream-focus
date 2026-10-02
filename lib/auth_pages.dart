@@ -21,17 +21,29 @@ class _LoginPageState extends State<LoginPage> {
   void dispose() { _email.dispose(); _password.dispose(); super.dispose(); }
 
   Future<void> _login() async {
+    debugPrint('[AUTH_DEBUG] _login() entered');
+    debugPrint('[AUTH_DEBUG] login input-state checkpoint: emailPresent=${_email.text.trim().isNotEmpty}, passwordPresent=${_password.text.isNotEmpty}');
     setState(() { _busy = true; _error = null; });
     try {
+      debugPrint('[AUTH_DEBUG] immediately before signInWithPassword()');
       final response = await supabase.auth.signInWithPassword(
         email: _email.text.trim(), password: _password.text,
       );
+      debugPrint('[AUTH_DEBUG] signInWithPassword() success: sessionExists=${response.session != null}, userExists=${response.user != null}');
       if (response.session == null && mounted) {
         setState(() => _error = 'Please confirm your email before signing in.');
-      } else if (mounted) { Navigator.of(context).pop(); }
+      } else if (mounted) {
+        debugPrint('[AUTH_DEBUG] immediately before navigation');
+        Navigator.of(context).pop();
+        debugPrint('[AUTH_DEBUG] after navigation call');
+      }
     } on AuthException catch (e) {
+      debugPrint('[AUTH_DEBUG] AuthException: status=${e.statusCode}, message=${e.message}');
       if (mounted) setState(() => _error = _friendly(e.message));
-    } catch (_) { if (mounted) setState(() => _error = 'Network error. Please try again.'); }
+    } catch (e) {
+      debugPrint('[AUTH_DEBUG] generic exception: type=${e.runtimeType}, message=$e');
+      if (mounted) setState(() => _error = 'Network error. Please try again.');
+    }
     if (mounted) setState(() => _busy = false);
   }
 
