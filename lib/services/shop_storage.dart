@@ -4,24 +4,43 @@ import 'supabase_config.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'wallet_service.dart';
 
+/// The Dream World is a fixed square grid of tiles. Every placed item
+/// occupies exactly one cell and a cell holds at most one item.
+const int kWorldGridSize = 10;
+
 class ShopPurchase {
   final String? placementId;
   final String itemId;
   final int price;
   final DateTime purchasedAt;
-  final double x, y, rotation, scale;
+  final int gridX, gridY;
   final bool isPlaced;
   const ShopPurchase({
     this.placementId,
     required this.itemId,
     required this.price,
     required this.purchasedAt,
-    this.x = .5,
-    this.y = .5,
-    this.rotation = 0,
-    this.scale = 1,
+    this.gridX = 4,
+    this.gridY = 4,
     this.isPlaced = true,
   });
+
+  int get gridIndex => gridY * kWorldGridSize + gridX;
+
+  // Tile-center fractions kept for legacy position columns and history rows.
+  double get x => (gridX + .5) / kWorldGridSize;
+  double get y => (gridY + .5) / kWorldGridSize;
+
+  ShopPurchase copyWith({int? gridX, int? gridY, bool? isPlaced}) =>
+      ShopPurchase(
+        placementId: placementId,
+        itemId: itemId,
+        price: price,
+        purchasedAt: purchasedAt,
+        gridX: gridX ?? this.gridX,
+        gridY: gridY ?? this.gridY,
+        isPlaced: isPlaced ?? this.isPlaced,
+      );
 }
 
 class DreamWorldHistoryEntry {
@@ -29,7 +48,15 @@ class DreamWorldHistoryEntry {
   final double x, y, rotation, scale;
   final String action;
   final DateTime recordedAt;
-  const DreamWorldHistoryEntry({required this.itemId, required this.x, required this.y, required this.rotation, required this.scale, required this.action, required this.recordedAt});
+  const DreamWorldHistoryEntry({
+    required this.itemId,
+    required this.x,
+    required this.y,
+    required this.rotation,
+    required this.scale,
+    required this.action,
+    required this.recordedAt,
+  });
 }
 
 class ShopStorage {
@@ -87,13 +114,18 @@ class ShopStorage {
   Future<void> ensureDreamWorldHistoryBaseline() async {
     final user = currentSupabaseUser;
     if (user == null) return;
-    final existing = await supabase.from('dream_world_item_history')
-        .select('id').eq('user_id', user.id).eq('action', 'baseline').limit(1);
+    final existing = await supabase
+        .from('dream_world_item_history')
+        .select('id')
+        .eq('user_id', user.id)
+        .eq('action', 'baseline')
+        .limit(1);
     if ((existing as List).isNotEmpty) return;
 
-    final current = await supabase.from('dream_world_items').select(
-      'id, item_id, position_x, position_y, rotation, scale',
-    ).eq('user_id', user.id);
+    final current = await supabase
+        .from('dream_world_items')
+        .select('id, item_id, position_x, position_y')
+        .eq('user_id', user.id);
     if ((current as List).isEmpty) return;
     await supabase.from('dream_world_item_history').insert([
       for (final row in current)
@@ -103,12 +135,14 @@ class ShopStorage {
           'item_id': row['item_id'],
           'position_x': row['position_x'],
           'position_y': row['position_y'],
-          'rotation': row['rotation'],
-          'scale': row['scale'],
+          'rotation': 0.0,
+          'scale': 1.0,
           'action': 'baseline',
         },
     ]);
-    print('DREAM_WORLD_HISTORY_BASELINE_CREATED user=${user.id} count=${current.length}');
+    print(
+      'DREAM_WORLD_HISTORY_BASELINE_CREATED user=${user.id} count=${current.length}',
+    );
   }
 
   Future<List<ShopPurchase>> loadDreamWorldPurchases() async {
@@ -119,30 +153,50 @@ class ShopStorage {
     print('DREAM_WORLD_QUERY_USER_ID=${user.id}');
     List<dynamic> rows;
     try {
-      rows = await supabase.from('dream_world_items').select(
-        'id, item_id, position_x, position_y, rotation, scale, created_at, is_placed',
-      ).eq('user_id', user.id);
+      rows = await supabase
+          .from('dream_world_items')
+          .select(
+            'id, item_id, grid_x, grid_y, position_x, position_y, created_at, is_placed',
+          )
+          .eq('user_id', user.id);
       print('DREAM_WORLD_ITEM_COUNT=${rows.length}');
     } on PostgrestException catch (e) {
-      print('DREAM_WORLD_QUERY_FAILED user=${user.id} code=${e.code} message=${e.message}');
+      print(
+        'DREAM_WORLD_QUERY_FAILED user=${user.id} code=${e.code} message=${e.message}',
+      );
       rethrow;
     }
     final ownedById = {for (final p in owned) p.itemId: p};
     return rows.map((row) {
       final fallback = ownedById[row['item_id'] as String];
+      // Legacy rows predating the grid migration keep their fractional
+      // position; fold them onto the nearest tile.
+      final gx =
+          (row['grid_x'] as num?)?.toInt() ??
+          _gridAxis(row['position_x'], fallbackTo: 4);
+      final gy =
+          (row['grid_y'] as num?)?.toInt() ??
+          _gridAxis(row['position_y'], fallbackTo: 4);
       return ShopPurchase(
-        placementId: row['id']?.toString(), itemId: row['item_id'] as String,
+        placementId: row['id']?.toString(),
+        itemId: row['item_id'] as String,
         price: fallback?.price ?? 0,
         purchasedAt: row['created_at'] == null
             ? fallback?.purchasedAt ?? DateTime.now()
             : DateTime.parse(row['created_at'] as String).toLocal(),
-        x: (row['position_x'] as num?)?.toDouble() ?? .5,
-        y: (row['position_y'] as num?)?.toDouble() ?? .5,
-        rotation: (row['rotation'] as num?)?.toDouble() ?? 0,
-        scale: (row['scale'] as num?)?.toDouble() ?? 1,
+        gridX: gx,
+        gridY: gy,
         isPlaced: row['is_placed'] as bool? ?? true,
       );
     }).toList();
+  }
+
+  int _gridAxis(dynamic position, {required int fallbackTo}) {
+    if (position is! num) return fallbackTo;
+    return (position.toDouble() * kWorldGridSize).floor().clamp(
+      0,
+      kWorldGridSize - 1,
+    );
   }
 
   Future<int> purchase(String itemId) async {
@@ -173,24 +227,32 @@ class ShopStorage {
     final user = currentSupabaseUser;
     if (user == null) throw StateError('Authentication required.');
     final values = {
-          'user_id': user.id,
-          'item_id': purchase.itemId,
-          'position_x': purchase.x.clamp(.08, .92),
-          'position_y': purchase.y.clamp(.08, .92),
-          'rotation': purchase.rotation,
-          'scale': purchase.scale.clamp(.7, 1.8),
-          'is_placed': purchase.isPlaced,
-        };
+      'user_id': user.id,
+      'item_id': purchase.itemId,
+      'grid_x': purchase.gridX,
+      'grid_y': purchase.gridY,
+      'position_x': purchase.x,
+      'position_y': purchase.y,
+      'is_placed': purchase.isPlaced,
+    };
     try {
       if (purchase.placementId != null) {
-        await supabase.from('dream_world_items').update(values)
-            .eq('id', purchase.placementId!).eq('user_id', user.id);
+        await supabase
+            .from('dream_world_items')
+            .update(values)
+            .eq('id', purchase.placementId!)
+            .eq('user_id', user.id);
       } else {
         await supabase.from('dream_world_items').upsert(values);
       }
-      await _recordHistory(purchase, purchase.placementId == null ? 'added' : 'moved');
+      await _recordHistory(
+        purchase,
+        purchase.placementId == null ? 'added' : 'moved',
+      );
     } catch (error) {
-      print('DREAM_WORLD_PLACEMENT_SAVE_FAILED item=${purchase.itemId} id=${purchase.placementId} error=$error');
+      print(
+        'DREAM_WORLD_PLACEMENT_SAVE_FAILED item=${purchase.itemId} id=${purchase.placementId} error=$error',
+      );
       rethrow;
     }
   }
@@ -199,10 +261,14 @@ class ShopStorage {
     final user = currentSupabaseUser;
     if (user == null) throw StateError('Authentication required.');
     final values = {
-      'position_x': purchase.x.clamp(.08, .92),
-      'position_y': purchase.y.clamp(.08, .92),
+      'grid_x': purchase.gridX,
+      'grid_y': purchase.gridY,
+      'position_x': purchase.x,
+      'position_y': purchase.y,
     };
-    final query = supabase.from('dream_world_items').update(values)
+    final query = supabase
+        .from('dream_world_items')
+        .update(values)
         .eq('user_id', user.id);
     final rows = await (purchase.placementId != null
         ? query.eq('id', purchase.placementId!).select('id')
@@ -223,12 +289,14 @@ class ShopStorage {
         'item_id': purchase.itemId,
         'position_x': purchase.x,
         'position_y': purchase.y,
-        'rotation': purchase.rotation,
-        'scale': purchase.scale,
+        'rotation': 0.0,
+        'scale': 1.0,
         'action': action,
       });
     } catch (error) {
-      print('DREAM_WORLD_HISTORY_WRITE_FAILED item=${purchase.itemId} action=$action error=$error');
+      print(
+        'DREAM_WORLD_HISTORY_WRITE_FAILED item=${purchase.itemId} action=$action error=$error',
+      );
     }
   }
 
@@ -243,26 +311,36 @@ class ShopStorage {
   Future<void> removeFromWorld(ShopPurchase purchase) async {
     final user = currentSupabaseUser;
     if (user == null) throw StateError('Authentication required.');
-    final rows = await supabase.from('dream_world_items').select(
-      'id, item_id, position_x, position_y, rotation, scale',
-    ).eq('user_id', user.id).eq('id', purchase.placementId!);
+    final rows = await supabase
+        .from('dream_world_items')
+        .select('id, item_id, position_x, position_y, rotation, scale')
+        .eq('user_id', user.id)
+        .eq('id', purchase.placementId!);
     if (rows.isNotEmpty) {
       final row = rows.first;
-      await supabase.from('dream_world_item_history').insert({
-        'user_id': user.id,
-        'dream_world_item_id': _uuidOrNull(row['id']?.toString()),
-        'item_id': purchase.itemId,
-        'position_x': row['position_x'],
-        'position_y': row['position_y'],
-        'rotation': row['rotation'],
-        'scale': row['scale'],
-        'action': 'removed',
-      }).catchError((error) {
-        print('DREAM_WORLD_HISTORY_WRITE_FAILED item=${purchase.itemId} action=removed error=$error');
-      });
+      await supabase
+          .from('dream_world_item_history')
+          .insert({
+            'user_id': user.id,
+            'dream_world_item_id': _uuidOrNull(row['id']?.toString()),
+            'item_id': purchase.itemId,
+            'position_x': row['position_x'],
+            'position_y': row['position_y'],
+            'rotation': row['rotation'],
+            'scale': row['scale'],
+            'action': 'removed',
+          })
+          .catchError((error) {
+            print(
+              'DREAM_WORLD_HISTORY_WRITE_FAILED item=${purchase.itemId} action=removed error=$error',
+            );
+          });
     }
-    await supabase.from('dream_world_items').delete()
-        .eq('user_id', user.id).eq('id', purchase.placementId!);
+    await supabase
+        .from('dream_world_items')
+        .delete()
+        .eq('user_id', user.id)
+        .eq('id', purchase.placementId!);
   }
 
   Future<({int refund, int newBalance})> deleteDreamWorldItem(

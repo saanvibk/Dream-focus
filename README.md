@@ -1,5 +1,27 @@
 # DreamFocus
 
+## Try the farm
+
+1. Tap the basket above the radishes to pick your first crop. A rabbit moves in.
+2. Tap the empty plot and choose seeds. Pan or pinch to explore.
+3. Tap **Focus** and choose a duration. Completing a session grows all planted crops and earns three coins per minute. Closing the app keeps the countdown running. Pausing stops it.
+4. Tap the coin balance to shop. The guest shop offers a flower path after one minute. Signed-in players use the existing collection shop.
+5. Open the lower-left basket to see harvests and unlocks. The lower-right chart shows focus history.
+
+Guest progress stays on the device. Signing in switches to a separate farm.
+Supabase stores signed-in sessions, wallets and purchases. Plots, harvests and
+active timers are stored per account on this device. Uninstalling or clearing
+app data resets that local state. The menu still opens the original Dream
+World for signed-in players.
+
+## Farm development
+
+The farm uses Flutter's InteractiveViewer and CustomPainter. The map center
+is (600, 500) in a 1200 × 1000 scene. The committed terrain asset can be
+regenerated with `python3 tool/meadow.py` using Pillow. Running the app
+doesn't require Python. See `lib/farm/` for crop timings, storage, scene
+rendering and controls. Run `flutter test` to check the guest flow.
+
 ## Flutter Web development over SSH
 
 On the remote laptop, from this project directory, run:
