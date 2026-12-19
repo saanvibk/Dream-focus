@@ -6,6 +6,7 @@ import '../services/focus_statistics.dart';
 import '../services/focus_storage.dart';
 import '../services/supabase_config.dart';
 import 'crops.dart';
+import 'fields.dart';
 import 'restoration.dart';
 
 int coinsFor(Duration focusedTime) => focusedTime.inMinutes * 3;
@@ -31,7 +32,47 @@ enum FarmDecoration {
   final double x, y, width;
 }
 
+enum MarketItem {
+  lamps('Bridge lanterns', 60, 'world/decor/lamp_post_left'),
+  picnic('Meadow picnic', 130, 'world/decor/picnic_setup'),
+  hive('Honeybee cottage', 250, 'farm/hive');
+
+  const MarketItem(this.label, this.price, this.asset);
+  final String label, asset;
+  final int price;
+}
+
 class FarmStore {
+  static const starterCoins = 30;
+  int? _revision;
+  String? _synced;
+  int? converted;
+  bool starterGrant = false;
+  int _sold = 0;
+  final marketItems = <MarketItem>{};
+  bool buyMarketItem(MarketItem item) {
+    if (coins < item.price || !marketItems.add(item)) return false;
+    coins -= item.price;
+    return true;
+  }
+
+  int get marketValue =>
+      Crop.values.fold(0, (n, c) => n + c.salePrice * basket[c.index]);
+  int sell({Crop? crop}) {
+    var earned = 0;
+    for (final c in Crop.values) {
+      if (crop != null && crop != c) continue;
+      final count = basket[c.index];
+      earned += c.salePrice * count;
+      _sold += count;
+      basket[c.index] = 0;
+    }
+    coins += earned;
+    return earned;
+  }
+
+  bool unlocked(Crop crop) => harvests >= crop.unlockAt;
+
   final restoration = Restoration();
   int get focusMinutes => total ~/ 60;
   Set<String> owned = {};
@@ -51,9 +92,95 @@ class FarmStore {
   List<FocusSession> sessions = [];
   int coins = 0;
   int get total => FocusStatistics.total(sessions).inSeconds;
+  static int get meadowCount => FieldArea.north.side * FieldArea.north.side;
   List<Plot?> plots = [];
-  List<int> basket = [0, 0, 0, 0];
-  int get harvests => basket.reduce((a, b) => a + b);
+  final Set<int> _tilled = {};
+  Set<int> get tilled => Set.unmodifiable(_tilled);
+  bool convertible(int i) =>
+      FieldArea.west.contains(i) || FieldArea.east.contains(i);
+
+  bool till(int i) => convertible(i) && plots[i] == null && _tilled.add(i);
+  bool restoreGrass(int i) =>
+      convertible(i) && plots[i] == null && _tilled.remove(i);
+
+  int get meadowLimit => meadowAt(focusMinutes);
+  int meadowAt(int minutes) => restoration.done.isEmpty
+      ? 0
+      : (restoration.done.length + minutes ~/ 60).clamp(0, meadowCount);
+  int get inMeadow => plots
+      .getRange(FieldArea.north.first, FieldArea.north.end)
+      .whereType<Plot>()
+      .length;
+  int get capacity => FieldArea.home.end + meadowLimit + _tilled.length;
+  int get ready {
+    final now = total;
+    return plots.where((p) => p?.remaining(now) == 0).length;
+  }
+
+  bool plant(int index, Crop crop) {
+    if (index < 0 ||
+        index >= plots.length ||
+        (convertible(index) && !_tilled.contains(index)) ||
+        !unlocked(crop) ||
+        coins < crop.seedPrice ||
+        plots[index] != null ||
+        (FieldArea.north.contains(index) && inMeadow >= meadowLimit)) {
+      return false;
+    }
+    coins -= crop.seedPrice;
+    plots[index] = Plot(crop, total);
+    return true;
+  }
+
+  int emptyInField(int index) {
+    final area = FieldArea.at(index);
+    if (area == FieldArea.north) {
+      return (meadowLimit - inMeadow).clamp(0, meadowCount);
+    }
+    return [
+      for (int i = area.first; i < area.end; i++)
+        if (plots[i] == null && (!area.expandable || _tilled.contains(i))) i,
+    ].length;
+  }
+
+  /// Start at the tapped space and fill nearest empty neighbors in this field.
+  int sow(int index, Crop crop, {bool fill = false}) {
+    // Bulk orders are all-or-nothing, at the price shown before planting.
+    if (fill && coins < emptyInField(index) * crop.seedPrice) return 0;
+    if (!plant(index, crop)) return 0;
+    if (!fill) return 1;
+    final area = FieldArea.at(index);
+    final first = area.first, end = area.end, width = area.side;
+    int distance(int i) =>
+        ((index - first) ~/ width - (i - first) ~/ width).abs() +
+        ((index - first) % width - (i - first) % width).abs();
+    final neighbors =
+        [
+          for (int i = first; i < end; i++)
+            if (plots[i] == null && (!area.expandable || _tilled.contains(i)))
+              i,
+        ]..sort((a, b) {
+          final order = distance(a).compareTo(distance(b));
+          return order == 0 ? a.compareTo(b) : order;
+        });
+    var planted = 1;
+    for (final i in neighbors) {
+      if (!plant(i, crop)) break;
+      planted++;
+    }
+    return planted;
+  }
+
+  int harvestReady() {
+    var count = 0;
+    for (var i = 0; i < plots.length; i++) {
+      if (harvest(i)) count++;
+    }
+    return count;
+  }
+
+  List<int> basket = List.filled(Crop.values.length, 0);
+  int get harvests => _sold + basket.reduce((a, b) => a + b);
   int minutes = 25;
   DateTime? started;
   DateTime? paused;
@@ -71,31 +198,35 @@ class FarmStore {
     prefs = await SharedPreferences.getInstance();
     final data =
         jsonDecode(prefs.getString(key) ?? '{}') as Map<String, dynamic>;
+    final legacy = data['acorns'] as int?;
+    final opening = legacy ?? starterCoins;
     if (userId == null) {
       sessions = [
         for (final entry in data['sessions'] ?? [])
           ?FocusSession.fromJson(entry),
       ];
       owned = Set<String>.from(data['owned'] ?? []);
-      coins = FocusStatistics.totalCoins(sessions);
-      for (final item in FarmDecoration.values) {
-        if (owned.contains(item.id)) coins -= item.price;
+      if (data['coins'] is int) {
+        coins = data['coins'];
+      } else {
+        converted = legacy;
+        starterGrant = legacy == null;
+        coins = opening + FocusStatistics.totalCoins(sessions);
+        for (final item in FarmDecoration.values) {
+          if (owned.contains(item.id)) coins -= item.price;
+        }
       }
     } else {
       sessions = await storage.loadSessions();
-      coins = await storage.loadBalance();
     }
-    plots = data['plots'] == null
-        ? Plot.starter(total)
-        : [
-            for (final item in data['plots'])
-              item == null ? null : Plot.read(item),
-          ];
-    final completed = List<String>.from(data['restored'] ?? []);
-    restoration.done.addAll(
-      Site.values.where((s) => completed.contains(s.name)),
-    );
-    if (data['basket'] != null) basket = List<int>.from(data['basket']);
+    _readInventory(data);
+    if (userId != null) {
+      final initial = await _sync(opening: opening);
+      if (initial) {
+        converted = legacy;
+        starterGrant = legacy == null;
+      }
+    }
     minutes = data['minutes'] ?? 25;
     started = DateTime.tryParse(data['started'] ?? '')?.toLocal();
     paused = DateTime.tryParse(data['paused'] ?? '')?.toLocal();
@@ -107,15 +238,76 @@ class FarmStore {
     await save();
   }
 
+  void _readInventory(Map<String, dynamic> data) {
+    plots = data['plots'] == null
+        ? Plot.starter(total)
+        : [
+            for (final item in data['plots'])
+              item == null ? null : Plot.read(item),
+          ];
+    while (plots.length < FieldArea.east.end) {
+      plots.add(null);
+    }
+    _tilled
+      ..clear()
+      ..addAll(List<int>.from(data['tilled'] ?? []).where(convertible));
+    final completed = List<String>.from(data['restored'] ?? []);
+    restoration.done
+      ..clear()
+      ..addAll(Site.values.where((s) => completed.contains(s.name)));
+    final counts = List<int>.from(data['basket'] ?? []);
+    basket = List.generate(
+      Crop.values.length,
+      (i) => i < counts.length ? counts[i] : 0,
+    );
+    _sold = data['sold'] ?? 0;
+
+    final items = List<String>.from(data['marketItems'] ?? []);
+    marketItems
+      ..clear()
+      ..addAll(MarketItem.values.where((i) => items.contains(i.name)));
+  }
+
+  Map<String, dynamic> get _inventory => {
+    'plots': plots,
+    'tilled': _tilled.toList()..sort(),
+    'restored': restoration.done.map((s) => s.name).toList(),
+    'basket': basket,
+    'sold': _sold,
+    'marketItems': marketItems.map((i) => i.name).toList(),
+  };
+
+  Future<bool> _sync({int? opening}) async {
+    if (currentSupabaseUser?.id != userId) throw StateError('Account changed');
+    final result =
+        await supabase.rpc(
+              'sync_farm_wallet',
+              params: {
+                'p_user': userId,
+                'p_revision': opening == null ? _revision : null,
+                'p_state': jsonDecode(jsonEncode(_inventory)),
+                'p_legacy': opening,
+              },
+            )
+            as Map<String, dynamic>;
+    _revision = result['revision'];
+    coins = result['coins'];
+    _readInventory(result['state']);
+    _synced = jsonEncode(_inventory);
+    return result['initial'] == true;
+  }
+
   Future<void> save() async {
+    if (userId != null && _synced != jsonEncode(_inventory)) await _sync();
     final ok = await prefs.setString(
       key,
       jsonEncode({
-        if (userId == null) 'sessions': sessions,
-        if (userId == null) 'owned': owned.toList(),
-        'plots': plots,
-        'restored': restoration.done.map((s) => s.name).toList(),
-        'basket': basket,
+        ..._inventory,
+        if (userId == null) ...{
+          'sessions': sessions,
+          'owned': owned.toList(),
+          'coins': coins,
+        },
         'minutes': minutes,
         'started': started?.toUtc().toIso8601String(),
         'paused': paused?.toUtc().toIso8601String(),

@@ -72,6 +72,7 @@ class _ShopPageState extends State<ShopPage> {
     'campsite', 'fence', 'fishing_dock', 'flower_path', 'logs', 'pond',
     'rocks', 'stump', 'trunk',
   };
+  late int _balance = widget.balance;
   final storage = ShopStorage();
   List<ShopPurchase> purchases = [];
   List<ShopItem> catalog = [];
@@ -88,8 +89,10 @@ class _ShopPageState extends State<ShopPage> {
   Future<void> _loadShop() async {
     try {
       final balance = await storage.loadBalance();
-      print('SHOP_COINS=$balance');
-      if (mounted) widget.onBalanceChanged(balance);
+      if (mounted) {
+        setState(() => _balance = balance);
+        widget.onBalanceChanged(balance);
+      }
     } catch (_) {}
     try {
       final value = await storage.loadCatalog();
@@ -101,24 +104,27 @@ class _ShopPageState extends State<ShopPage> {
   }
 
   Future<void> _loadPurchases() async {
-    if (mounted)
+    if (mounted) {
       setState(() {
         ownershipLoading = true;
         ownershipError = null;
       });
+    }
     try {
       final value = await storage.loadPurchases();
-      if (mounted)
+      if (mounted) {
         setState(() {
           purchases = value;
           ownershipLoading = false;
         });
+      }
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           ownershipLoading = false;
           ownershipError = 'Could not load owned items: $error';
         });
+      }
     }
   }
 
@@ -152,7 +158,7 @@ class _ShopPageState extends State<ShopPage> {
   }
 
   Future<void> buy(ShopItem item) async {
-    if (widget.balance < item.price) {
+    if (_balance < item.price) {
       setState(
         () => message = 'Not enough coins\nFocus more to unlock this item.',
       );
@@ -178,16 +184,18 @@ class _ShopPageState extends State<ShopPage> {
     if (confirmed != true || !mounted) return;
     try {
       final newBalance = await storage.purchase(item.id);
+      if (!mounted) return;
+      setState(() => _balance = newBalance);
+      widget.onBalanceChanged(newBalance);
       final latest = await storage.loadPurchases();
       if (mounted) {
         setState(() {
           purchases = latest;
           message = 'Successfully bought ${item.name}!';
         });
-        widget.onBalanceChanged(newBalance);
       }
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(
           () => message = error.toString().contains('Not enough coins')
               ? 'Not enough coins\nFocus more to unlock this item.'
@@ -195,6 +203,7 @@ class _ShopPageState extends State<ShopPage> {
               ? 'Already owned'
               : 'Purchase could not be completed. Please try again.',
         );
+      }
     }
   }
 
@@ -223,7 +232,7 @@ class _ShopPageState extends State<ShopPage> {
                 const Text('🪙', style: TextStyle(fontSize: 28)),
                 const SizedBox(width: 10),
                 Text(
-                  '${widget.balance} coins',
+                  '$_balance coins',
                   style: const TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.w800,
@@ -328,7 +337,7 @@ class _ShopPageState extends State<ShopPage> {
                       SizedBox(
                         width: double.infinity,
                         child: FilledButton(
-                          onPressed: widget.balance < i.price
+                          onPressed: _balance < i.price
                               ? null
                               : () => buy(i),
                           child: const Text('Purchase'),

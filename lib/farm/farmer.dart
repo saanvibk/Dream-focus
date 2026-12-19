@@ -85,7 +85,7 @@ class FarmerState extends State<Farmer> with TickerProviderStateMixin {
         if (tool != null)
           Positioned(
             left: feet.dx + 550,
-            top: feet.dy + 450,
+            top: feet.dy + 930,
             child: CustomPaint(
               size: const Size(100, 70),
               painter: _Swing(swing, tool!, left),
@@ -94,7 +94,7 @@ class FarmerState extends State<Farmer> with TickerProviderStateMixin {
         if (moving)
           Positioned(
             left: 600 + path.last.dx - 9,
-            top: 500 + path.last.dy - 5,
+            top: 980 + path.last.dy - 5,
             child: Container(
               width: 18,
               height: 10,
@@ -106,7 +106,7 @@ class FarmerState extends State<Farmer> with TickerProviderStateMixin {
           ),
         Positioned(
           left: 600 + feet.dx - 19,
-          top: 500 + feet.dy - 43,
+          top: 980 + feet.dy - 43,
           child: CustomPaint(
             key: const ValueKey('farmer'),
             size: const Size(38, 46),

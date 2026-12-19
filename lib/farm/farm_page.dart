@@ -11,8 +11,11 @@ import '../services/focus_statistics.dart';
 import '../shop_page.dart';
 import '../services/shop_storage.dart';
 import 'crops.dart';
+import 'fields.dart';
 import 'farm_store.dart';
 import 'meadow.dart';
+import 'market.dart';
+import 'rewards.dart';
 import 'restoration.dart';
 import 'farmer.dart';
 
@@ -40,6 +43,145 @@ class _FarmPageState extends State<FarmPage> {
   late FarmStore farm;
   final farmer = GlobalKey<FarmerState>();
   bool working = false;
+  FieldArea area = FieldArea.home;
+  bool get north => area == FieldArea.north;
+  void goTo(FieldArea field) => setState(() => area = field);
+  int prepared(FieldArea field) => farm.tilled.where(field.contains).length;
+  void fields() => sheet('Planting areas', [
+    const Text(
+      'Tap a gold + in the west or east field to turn grass into soil for free. Only marked spaces can be tilled.',
+    ),
+    for (final field in [FieldArea.west, FieldArea.east])
+      option(
+        field == FieldArea.west ? Icons.west_rounded : Icons.east_rounded,
+        field.label,
+        () => goTo(field),
+        note: '${prepared(field)} of 4 plots tilled',
+      ),
+    option(
+      Icons.home_rounded,
+      'Farmhouse',
+      () => goTo(FieldArea.home),
+      note: '4 starter plots',
+    ),
+    option(
+      Icons.grass_rounded,
+      'North meadow',
+      () => goTo(FieldArea.north),
+      note: farm.meadowLimit == 0
+          ? 'Clear one obstacle to unlock'
+          : '${farm.inMeadow} of ${farm.meadowLimit} planted',
+    ),
+  ]);
+
+  Future<void> prepare(int index) async {
+    if (!farm.till(index)) return;
+    if (await commitFarm()) plot(index);
+  }
+
+  Widget fieldHeader() => Row(
+    children: [
+      plaque(
+        const Icon(Icons.home_rounded),
+        label: 'Farmhouse',
+        action: () => goTo(FieldArea.home),
+      ),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Center(
+          child: plaque(
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('${area.label} · ${prepared(area)}/4'),
+                  Text(
+                    prepared(area) < 4
+                        ? 'Tap a gold + to till'
+                        : 'All plots tilled',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+            label: 'Planting areas',
+            action: fields,
+          ),
+        ),
+      ),
+      const SizedBox(width: 8),
+      plaque(
+        Icon(area == FieldArea.west ? Icons.east_rounded : Icons.west_rounded),
+        label: area == FieldArea.west ? 'East field' : 'West field',
+        action: () =>
+            goTo(area == FieldArea.west ? FieldArea.east : FieldArea.west),
+      ),
+    ],
+  );
+
+  void changeArea() => goTo(north ? FieldArea.home : FieldArea.north);
+  String get landHint {
+    if (farm.meadowLimit == 0) {
+      return 'Clear one patch of weeds with the sickle to open the gate. The sickle unlocks at 5 focused minutes.';
+    }
+    if (farm.meadowLimit == FarmStore.meadowCount) {
+      return 'All spaces unlocked. Harvest a crop to plant in a different spot.';
+    }
+    return 'Each restoration job and each full hour of focus unlocks another space. Harvesting frees a space for your next planting.';
+  }
+
+  void landInfo() => sheet('North meadow', [
+    Text(
+      '${farm.inMeadow} planted · ${farm.meadowLimit} unlocked · ${FarmStore.meadowCount} spaces',
+    ),
+    Text(landHint),
+    if (farm.inMeadow < farm.meadowLimit)
+      const Text('Tap any diamond marked + to choose seeds.'),
+    if (farm.meadowLimit == 0)
+      FilledButton(
+        onPressed: () {
+          close();
+          if (north) changeArea();
+          inspect(Site.westGrass);
+        },
+        child: const Text('Start with the west weeds'),
+      ),
+    FilledButton(
+      onPressed: () {
+        close();
+        changeArea();
+      },
+      child: Text(north ? 'Back to farmhouse' : 'Visit north meadow'),
+    ),
+    if (farm.meadowLimit < FarmStore.meadowCount)
+      TextButton(
+        onPressed: () {
+          close();
+          if (north) changeArea();
+          tools();
+        },
+        child: const Text('View restoration jobs'),
+      ),
+  ]);
+
+  Future<void> harvestAll() async {
+    close();
+    final before = farm.harvests;
+    final picked = farm.harvestReady();
+    if (picked == 0) return;
+    if (!await commitFarm()) return;
+    final rewards = [
+      if (before < 1 && farm.harvests >= 1) 'rabbit',
+      if (before < 3 && farm.harvests >= 3) 'puppy',
+      if (before < 6 && farm.harvests >= 6) 'greenhouse',
+      for (final crop in Crop.values)
+        if (before < crop.unlockAt && farm.unlocked(crop)) crop.label,
+    ];
+    message(
+      'Harvested $picked plots.${rewards.isEmpty ? "" : " Unlocked ${rewards.join(", ")}!"}',
+    );
+  }
 
   Future<void> restoreSite(Site site) async {
     if (working || farm.active) return;
@@ -48,10 +190,14 @@ class _FarmPageState extends State<FarmPage> {
       await farmer.currentState!.work(site);
       if (!mounted) return;
       if (farm.restoration.complete(site, farm.focusMinutes)) {
-        await persist();
+        if (!await commitFarm()) return;
         if (mounted) {
           message(
-            site.job.repair ? 'Repair complete!' : '+${site.job.materials}',
+            farm.restoration.done.length == 1
+                ? '+${site.job.materials} · North meadow open! Tap the gate.'
+                : site.job.repair
+                ? 'Repair complete!'
+                : '+${site.job.materials}',
           );
         }
       }
@@ -182,6 +328,25 @@ class _FarmPageState extends State<FarmPage> {
     }
   }
 
+  bool trading = false;
+  Future<bool> commitFarm() async {
+    setState(() => trading = true);
+    try {
+      await farm.save();
+      return mounted;
+    } catch (_) {
+      if (mounted) {
+        message(
+          'Couldn’t confirm the change. Refreshing your farm and wallet.',
+        );
+        await load();
+      }
+      return false;
+    } finally {
+      if (mounted) setState(() => trading = false);
+    }
+  }
+
   Future<void> persist() async {
     try {
       await farm.save();
@@ -221,27 +386,37 @@ class _FarmPageState extends State<FarmPage> {
   Future<void> finish() async {
     setState(() => saving = true);
     try {
+      final rewards = FocusRewards(farm, farm.minutes);
       await farm.finish();
       if (!mounted) return;
-      final ripe = farm.plots
-          .where((p) => p?.remaining(farm.total) == 0)
-          .length;
       setState(() => saving = false);
       await sheet('Focus complete', [
         Text(
-          '${farm.minutes} minutes  •  +${coinsFor(farm.target)} coins',
-          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          '${rewards.minutes} min · +${rewards.coins} coins · +${rewards.minutes} energy',
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
         ),
-        for (final tool in FarmTool.values)
-          if (farm.focusMinutes >= tool.minutes &&
-              farm.focusMinutes - farm.minutes < tool.minutes)
-            Text('${tool.label} unlocked!'),
-        Text('+${farm.minutes} energy for restoration'),
         Text(
-          ripe == 0
-              ? 'Your crops grew. Keep going!'
-              : '$ripe of 4 plots ready to harvest.',
+          'Wallet · ${farm.coins} coins     Energy · ${farm.restoration.energy(farm.focusMinutes)}',
         ),
+        if (rewards.growing > 0)
+          Text(
+            '${rewards.growing} plots grew. ${rewards.ripe} became ready to harvest.',
+          )
+        else
+          Text(
+            farm.ready > 0
+                ? 'Your ripe crops are waiting in the field.'
+                : 'Plant seeds to grow crops during your next session.',
+          ),
+        if (rewards.ripe > 0)
+          Text(
+            'Harvest and sell the new produce for ${rewards.saleValue} more coins.',
+          ),
+        for (final tool in rewards.tools) Text('${tool.label} unlocked!'),
+        if (rewards.newSpaces > 0)
+          Text('North meadow · +${rewards.newSpaces} planting space'),
+        if (farm.restoration.done.isEmpty && farm.focusMinutes >= 5)
+          const Text('Clear an obstacle to open your north meadow.'),
         FilledButton(onPressed: close, child: const Text('Back to the farm')),
       ]);
     } catch (_) {
@@ -305,24 +480,52 @@ class _FarmPageState extends State<FarmPage> {
   void plot(int index) {
     final p = farm.plots[index];
     if (p == null) {
+      if (farm.convertible(index) && !farm.tilled.contains(index)) {
+        prepare(index);
+        return;
+      }
+      if (FieldArea.north.contains(index) &&
+          farm.inMeadow >= farm.meadowLimit) {
+        landInfo();
+        return;
+      }
       sheet('Choose seeds', [
-        const Text('Every planted crop grows while you focus. Seeds are free.'),
-        for (final crop in Crop.values)
-          option(
-            Icons.spa_rounded,
-            crop.label,
-            () {
-              setState(() => farm.plots[index] = Plot(crop, farm.total));
-              persist();
-            },
-            note: '${crop.minutes} focused minutes',
-            color: Color(crop.color),
+        if (farm.convertible(index))
+          Row(
+            children: [
+              const Expanded(child: Text('Tilled plot · ready to plant')),
+              TextButton(
+                onPressed: () async {
+                  close();
+                  if (farm.restoreGrass(index)) await commitFarm();
+                },
+                child: const Text('Return to grass'),
+              ),
+            ],
           ),
+        SeedPicker(
+          farm: farm,
+          index: index,
+          onMarket: () {
+            close();
+            market();
+          },
+          onPlant: (crop, fill) async {
+            final count = farm.sow(index, crop, fill: fill);
+            if (count == 0) return;
+            close();
+            if (!await commitFarm()) return;
+            if (count > 1) {
+              message('Planted $count plots of ${crop.label.toLowerCase()}.');
+            }
+          },
+        ),
       ]);
       return;
     }
     final left = p.remaining(farm.total);
     sheet(p.crop.label, [
+      Text('Market value · ${p.crop.salePrice} coins'),
       LinearProgressIndicator(
         value: p.growth(farm.total),
         minHeight: 10,
@@ -333,15 +536,16 @@ class _FarmPageState extends State<FarmPage> {
           'Ready to pick. Each harvest brings a new neighbor or building closer.',
         ),
         FilledButton.icon(
-          onPressed: () {
+          onPressed: () async {
             close();
             if (!farm.harvest(index)) return;
-            setState(() {});
-            persist();
+            if (!await commitFarm()) return;
             message(switch (farm.harvests) {
               1 => 'A rabbit moved in! Tap the empty plot to plant.',
               3 => 'A puppy joined your farm!',
               6 => 'Greenhouse unlocked west of the cottage!',
+              5 => 'Rare moonberry seeds unlocked!',
+              12 => 'Rare sunflower seeds unlocked!',
               _ => '${p.crop.label} added to your basket.',
             });
           },
@@ -361,12 +565,36 @@ class _FarmPageState extends State<FarmPage> {
     ]);
   }
 
+  void market() =>
+      sheet('Farmers’ market', [FarmMarket(farm: farm, onChange: commitFarm)]);
+
   void basket() => sheet('Harvest basket', [
-    Text('${farm.harvests} plots harvested • Saved on this device'),
+    option(
+      Icons.storefront_rounded,
+      'Farmers’ market',
+      market,
+      note: '${farm.coins} coins · Basket worth ${farm.marketValue}',
+    ),
+    if (farm.ready > 0)
+      FilledButton.icon(
+        onPressed: harvestAll,
+        icon: const Icon(Icons.agriculture),
+        label: Text('Harvest all (${farm.ready})'),
+      ),
+    option(
+      Icons.grass_rounded,
+      north ? 'Back to farmhouse' : 'North meadow',
+      changeArea,
+      note: farm.meadowLimit == 0
+          ? 'Preview land · clear one obstacle to plant'
+          : '${farm.inMeadow} of ${farm.meadowLimit} planted',
+    ),
+
+    Text('${farm.harvests} lifetime harvests · Selling keeps your unlocks'),
     for (final crop in Crop.values)
       Row(
         children: [
-          Icon(Icons.spa, color: Color(crop.color)),
+          Image.asset(crop.art, width: 25),
           const SizedBox(width: 12),
           Expanded(child: Text(crop.label)),
           Text('${farm.basket[crop.index]}'),
@@ -376,7 +604,9 @@ class _FarmPageState extends State<FarmPage> {
     for (final (count, name) in [
       (1, 'Rabbit'),
       (3, 'Puppy'),
+      (5, 'Moonberry seeds'),
       (6, 'Greenhouse'),
+      (12, 'Sunflower seeds'),
     ])
       Row(
         children: [
@@ -388,23 +618,119 @@ class _FarmPageState extends State<FarmPage> {
         ],
       ),
     const Text(
-      'Tap the ground to walk. Tap a plot to pick or plant. Focus to grow all four plots together. Nothing wilts while you’re away.',
+      'Tap the ground to walk. Tap a plot to pick or plant. Focus grows every planted crop on both sides of the gate. Nothing wilts while you’re away.',
     ),
   ]);
 
+  void rewardsGuide() {
+    final next = FocusRewards(farm, 25);
+    final energy = farm.restoration.energy(farm.focusMinutes);
+    sheet('How rewards work', [
+      Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: pine,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: DefaultTextStyle(
+          style: const TextStyle(color: paper, fontSize: 15, height: 1.4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Your next 25 minutes',
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 10),
+              for (final (name, value, bonus) in [
+                ('Coins', farm.coins, next.coins),
+                ('Energy', energy, next.minutes),
+              ])
+                Row(
+                  children: [
+                    Expanded(child: Text(name)),
+                    Text('$value → ${value + bonus}   (+$bonus)'),
+                  ],
+                ),
+              const Divider(color: Colors.white38),
+              Text(
+                next.ripe > 0
+                    ? '${next.ripe} new ripe plots · ${next.saleValue} extra coins if sold'
+                    : next.growing == 0
+                    ? 'Plant before focusing to grow crops too.'
+                    : '${next.growing} plots will grow. None will be ready yet.',
+              ),
+            ],
+          ),
+        ),
+      ),
+      if (farm.converted != null && farm.converted! > 0)
+        Text(
+          'Your previous acorn balance was converted to ${farm.converted} coins. This is already included above.',
+        )
+      else if (farm.starterGrant)
+        const Text('Your starting balance includes 30 coins for seeds.'),
+      const Text(
+        'Finish a timer to earn 3 coins and 1 energy per minute. Spend coins on seeds, decorations and shop items. Energy clears obstacles and never expires.',
+      ),
+      const Text(
+        'Every planted crop grows together. Harvest to fill your basket, then sell produce to earn more coins. Seed costs are paid when you plant.',
+      ),
+      option(
+        Icons.storefront,
+        'Farmers’ market',
+        market,
+        note: 'Basket value · ${farm.marketValue} coins if sold',
+      ),
+      option(
+        Icons.handyman_rounded,
+        'Tools and energy',
+        tools,
+        note: 'Sickle at 5 min · Axe at 15 · Pickaxe at 30 · Hammer at 60',
+      ),
+      option(
+        Icons.shopping_basket_rounded,
+        'Harvest milestones',
+        basket,
+        note: '${farm.harvests} harvests · Selling keeps your unlocks',
+      ),
+      option(
+        Icons.grass,
+        'North meadow',
+        landInfo,
+        note:
+            'Clear one obstacle to open the gate. Each job and each full focus hour adds a space, up to 16.',
+      ),
+    ]);
+  }
+
   void start() => sheet('Focus time', [
     const Text(
-      'Grow your crops and earn 3 coins per minute. Finish the timer to collect.',
+      'Finish to earn 3 coins and 1 energy per minute. All planted crops grow together. Sell your harvest separately for extra coins.',
     ),
+    if (FocusRewards(farm, 1).growing == 0)
+      const Text('No crops growing. You’ll still earn coins and energy.'),
     for (final m in [1, 5, 15, 25, 45, 60])
-      option(Icons.timer_outlined, '$m min   ·   +${m * 3} coins', () {
-        setState(() {
-          farm.minutes = m;
-          farm.started = DateTime.now();
-        });
-        persist();
-        runClock();
-      }),
+      option(
+        Icons.timer_outlined,
+        '$m min   ·   +${coinsFor(Duration(minutes: m))} coins',
+        () {
+          setState(() {
+            farm.minutes = m;
+            farm.started = DateTime.now();
+          });
+          persist();
+          runClock();
+        },
+        note: FocusRewards(farm, m).preview,
+      ),
+    TextButton(
+      onPressed: () {
+        close();
+        rewardsGuide();
+      },
+      child: const Text('How rewards work'),
+    ),
   ]);
   void cancel() {
     if (farm.paused == null) {
@@ -458,6 +784,7 @@ class _FarmPageState extends State<FarmPage> {
 
   void guestShop() => sheet('Farm shop', [
     Text('${farm.coins} coins • Guest items stay on this device.'),
+    option(Icons.info_outline, 'How rewards work', rewardsGuide),
     for (final d in FarmDecoration.values)
       ListTile(
         contentPadding: EdgeInsets.zero,
@@ -468,11 +795,10 @@ class _FarmPageState extends State<FarmPage> {
             : FilledButton(
                 onPressed: farm.coins < d.price
                     ? null
-                    : () {
+                    : () async {
                         if (!farm.buy(d)) return;
                         close();
-                        setState(() {});
-                        persist();
+                        if (!await commitFarm()) return;
                         message('${d.label} added to your farm.');
                       },
                 child: Text('Buy · ${d.price}'),
@@ -493,6 +819,19 @@ class _FarmPageState extends State<FarmPage> {
   );
   void signup() => page(const SignUpPage());
   void menu() => sheet('DreamFocus', [
+    option(
+      Icons.yard_rounded,
+      'Planting areas',
+      fields,
+      note: 'Till extra plots in the west and east fields',
+    ),
+    option(
+      Icons.info_outline,
+      'How rewards work',
+      rewardsGuide,
+      note: 'Coins, energy, crop sales and unlocks',
+    ),
+    option(Icons.storefront_rounded, 'Farmers’ market', market),
     if (widget.userId == null) ...[
       const Text(
         'Guest farm • Saved on this device. Signing in opens a separate farm.',
@@ -676,7 +1015,7 @@ class _FarmPageState extends State<FarmPage> {
     return Scaffold(
       backgroundColor: pine,
       body: AbsorbPointer(
-        absorbing: working,
+        absorbing: working || trading,
         child: Stack(
           children: [
             Positioned.fill(
@@ -684,13 +1023,14 @@ class _FarmPageState extends State<FarmPage> {
                 ignoring: active,
                 child: Meadow(
                   farmer: farmer,
+                  market: market,
+                  marketItems: farm.marketItems,
                   done: farm.restoration.done,
                   inspect: inspect,
-                  boundary: () => sheet('North meadow', [
-                    const Text(
-                      'This gate marks the edge of your farm. The meadow beyond it is reserved for a future expansion.',
-                    ),
-                  ]),
+                  boundary: changeArea,
+                  area: area,
+                  tilled: farm.tilled,
+                  available: farm.inMeadow < farm.meadowLimit,
                   plots: farm.plots,
                   total: farm.total,
                   harvests: farm.harvests,
@@ -726,7 +1066,49 @@ class _FarmPageState extends State<FarmPage> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    if (!active)
+                    if (!active && area.expandable)
+                      fieldHeader()
+                    else if (!active && north)
+                      Row(
+                        children: [
+                          plaque(
+                            const Icon(Icons.home_rounded),
+                            label: 'Farmhouse',
+                            action: changeArea,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Center(
+                              child: plaque(
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Text('North meadow'),
+                                      Text(
+                                        farm.meadowLimit == 0
+                                            ? 'Clear 1 obstacle to plant'
+                                            : '${farm.inMeadow} / ${farm.meadowLimit} planted',
+                                        style: const TextStyle(fontSize: 13),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                label: 'Meadow capacity',
+                                action: landInfo,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          plaque(
+                            const Icon(Icons.info_outline),
+                            action: landInfo,
+                            label: 'Expand farmland',
+                          ),
+                        ],
+                      )
+                    else if (!active)
                       Row(
                         children: [
                           plaque(
@@ -825,6 +1207,12 @@ class _FarmPageState extends State<FarmPage> {
                                   green: true,
                                   action: start,
                                 ),
+                              ),
+                              const SizedBox(width: 8),
+                              plaque(
+                                const Icon(Icons.yard_rounded),
+                                label: 'Planting areas',
+                                action: fields,
                               ),
                               const SizedBox(width: 8),
                               plaque(

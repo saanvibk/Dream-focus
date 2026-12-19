@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'crops.dart';
+import 'fields.dart';
 import 'animals.dart';
 import 'farmer.dart';
 import 'restoration.dart';
@@ -10,10 +11,15 @@ class Meadow extends StatefulWidget {
   const Meadow({
     super.key,
     required this.plots,
+    required this.market,
+    required this.marketItems,
     required this.farmer,
     required this.done,
     required this.inspect,
     required this.boundary,
+    required this.area,
+    required this.tilled,
+    required this.available,
     required this.total,
     required this.select,
     required this.harvests,
@@ -21,10 +27,16 @@ class Meadow extends StatefulWidget {
     required this.owned,
   });
   final List<Plot?> plots;
+  final VoidCallback market;
+  final Set<MarketItem> marketItems;
   final GlobalKey<FarmerState> farmer;
   final Set<Site> done;
   final ValueChanged<Site> inspect;
   final VoidCallback boundary;
+  final FieldArea area;
+  final Set<int> tilled;
+  bool get north => area == FieldArea.north;
+  final bool available;
   final int total, harvests;
   final ValueChanged<int> select;
   final bool focus;
@@ -41,6 +53,7 @@ class _MeadowState extends State<Meadow> with SingleTickerProviderStateMixin {
 
   final camera = TransformationController();
   Size? viewport;
+  FieldArea? view;
 
   Color get light {
     final hour = DateTime.now().hour;
@@ -174,30 +187,31 @@ class _MeadowState extends State<Meadow> with SingleTickerProviderStateMixin {
     );
   }
 
-  static const fields = [
-    Offset(0, 14),
-    Offset(-57, 47),
-    Offset(57, 47),
-    Offset(0, 80),
-  ];
   Widget field(int i) {
     final p = widget.plots[i];
-    final point = fields[i];
+    final region = FieldArea.at(i);
+    final point = region.point(i);
+    final unprepared = region.expandable && !widget.tilled.contains(i);
+    final vacant = unprepared || (region == FieldArea.north && p == null);
     final ready = p?.remaining(widget.total) == 0;
     return Positioned(
       left: point.dx + 548,
-      top: point.dy + 456,
+      top: point.dy + 936,
       width: 104,
       height: 76,
       child: Semantics(
         button: true,
-        label:
-            'Plot ${i + 1}, ${p?.crop.label ?? "empty"}${ready ? ", ready" : ""}',
+        label: vacant
+            ? '${region.label} space ${i - region.first + 1}'
+            : 'Plot ${i + 1}, ${p?.crop.label ?? "empty"}${ready ? ", ready" : ""}',
         child: GestureDetector(
+          key: ValueKey("field-$i"),
           onTap: () => widget.select(i),
           child: CustomPaint(
-            painter: _FieldPainter(p?.crop, p?.growth(widget.total) ?? 0),
-            child: ready || p == null
+            painter: vacant
+                ? _Vacant(unprepared || widget.available, till: unprepared)
+                : _FieldPainter(p?.crop, p?.growth(widget.total) ?? 0),
+            child: ready || (p == null && !vacant)
                 ? Align(
                     alignment: Alignment.topCenter,
                     child: Container(
@@ -236,13 +250,36 @@ class _MeadowState extends State<Meadow> with SingleTickerProviderStateMixin {
     builder: (context, c) {
       final s = c.biggest;
       final min = math.max(s.width / 1200, s.height / 1000);
-      if (viewport != s) {
+      if (viewport != s || view != widget.area) {
+        view = widget.area;
         viewport = s;
-        final zoom = math.max(min, math.min(s.width / 336, s.height / 520));
+        final target = widget.area == FieldArea.home
+            ? Offset.zero
+            : widget.area.center;
+        final width = widget.north
+            ? 466.0
+            : widget.area.expandable
+            ? 368.0
+            : 388.0;
+        final height = widget.north
+            ? 445.0
+            : widget.area.expandable
+            ? 370.0
+            : 520.0;
+        final zoom = math.max(
+          min,
+          math.min(s.width / width, s.height / height),
+        );
         camera.value = Matrix4.identity()
           ..translateByDouble(
-            s.width / 2 - 600 * zoom,
-            s.height / 2 - 500 * zoom,
+            (s.width / 2 - (600 + target.dx) * zoom).clamp(
+              s.width - 1200 * zoom,
+              0.0,
+            ),
+            (s.height / 2 - (980 + target.dy) * zoom).clamp(
+              s.height - 1480 * zoom,
+              0.0,
+            ),
             0,
             1,
           )
@@ -255,12 +292,14 @@ class _MeadowState extends State<Meadow> with SingleTickerProviderStateMixin {
         maxScale: min * 5,
         child: SizedBox(
           width: 1200,
-          height: 1000,
+          height: 1480,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTapUp: (event) => widget.farmer.currentState?.walk(
-              event.localPosition - const Offset(600, 500),
-            ),
+            onTapUp: (event) {
+              final tap = event.localPosition - const Offset(600, 980);
+              if (widget.done.isEmpty && tap.dy < -195) return;
+              widget.farmer.currentState?.walk(tap);
+            },
             child: Stack(
               children: [
                 Positioned.fill(
@@ -271,19 +310,59 @@ class _MeadowState extends State<Meadow> with SingleTickerProviderStateMixin {
                 ),
                 Positioned(
                   left: 579,
-                  top: 245,
+                  top: 725,
                   width: 42,
                   height: 42,
                   child: IconButton.filled(
-                    tooltip: 'North meadow • future expansion',
+                    tooltip: widget.north
+                        ? 'Return to farmhouse'
+                        : 'North meadow',
                     onPressed: widget.boundary,
                     style: IconButton.styleFrom(
                       backgroundColor: const Color(0xff65422c),
                       foregroundColor: const Color(0xffffe6a3),
                     ),
-                    icon: const Icon(Icons.lock_rounded, size: 19),
+                    icon: Icon(
+                      widget.north
+                          ? Icons.home_rounded
+                          : widget.done.isEmpty
+                          ? Icons.lock_rounded
+                          : Icons.grass,
+                      size: 19,
+                    ),
                   ),
                 ),
+                Positioned(
+                  left: 435,
+                  top: 827,
+                  width: 62,
+                  height: 57,
+                  child: Semantics(
+                    button: true,
+                    label: 'Farmers’ market',
+                    child: GestureDetector(
+                      key: const ValueKey('market-stall'),
+                      onTap: widget.market,
+                      child: Image.asset(
+                        'assets/farm/market.png',
+                        filterQuality: FilterQuality.none,
+                      ),
+                    ),
+                  ),
+                ),
+                if (widget.marketItems.contains(MarketItem.lamps)) ...[
+                  sprite('decor/lamp_post_left', -86, 178, 23),
+                  sprite('decor/lamp_post_left', -27, 185, 23, flip: true),
+                ],
+                if (widget.marketItems.contains(MarketItem.picnic))
+                  sprite('decor/picnic_setup', -167, -503, 83),
+                if (widget.marketItems.contains(MarketItem.hive))
+                  Positioned(
+                    left: 716,
+                    bottom: 531,
+                    width: 38,
+                    child: Image.asset('assets/farm/hive.png'),
+                  ),
                 structure(Site.cottage, 'cozy_cabin_left', 119, 151, 'boards'),
                 structure(Site.mill, 'windmill', 98, 159, 'mill'),
                 sprite('decor/mailbox_left', -116, -12, 21),
@@ -293,11 +372,16 @@ class _MeadowState extends State<Meadow> with SingleTickerProviderStateMixin {
                   sprite('nature/fence', -23, 131, 46),
                 ],
                 if (widget.harvests >= 6 || widget.owned.contains('greenhouse'))
-                  sprite('homes/greenhouse', -225, 5, 104),
+                  sprite('homes/greenhouse', -260, 140, 87),
                 for (final d in FarmDecoration.values)
                   if (d != FarmDecoration.cat && widget.owned.contains(d.id))
                     sprite(d.asset, d.x, d.y, d.width),
-                for (int i = 0; i < 4; i++) field(i),
+                for (int i = 0; i < widget.plots.length; i++)
+                  if (FieldArea.home.contains(i) ||
+                      widget.plots[i] != null ||
+                      widget.tilled.contains(i) ||
+                      (widget.area.contains(i) && !widget.focus))
+                    field(i),
                 for (final site in Site.values)
                   if (site != Site.cottage &&
                       site != Site.mill &&
@@ -307,6 +391,7 @@ class _MeadowState extends State<Meadow> with SingleTickerProviderStateMixin {
                   child: IgnorePointer(child: Farmer(key: widget.farmer)),
                 ),
                 Positioned.fill(
+                  top: 480,
                   child: IgnorePointer(
                     child: RepaintBoundary(
                       child: CustomPaint(
@@ -454,6 +539,28 @@ class _FieldPainter extends CustomPainter {
           }
         }
         if (growth <= .45) continue;
+        if (crop == Crop.sunflower) {
+          for (var k = 0; k < 8; k++) {
+            oval(
+              5 * math.cos(k * math.pi / 4),
+              -h + 5 * math.sin(k * math.pi / 4),
+              5,
+              5,
+              0xffffbd1f,
+            );
+          }
+          oval(0, -h, 8, 8, 0xff6d351d);
+          rect(-2, -h - 2, 2, 2, 0xffdf9645);
+          continue;
+        }
+        if (crop == Crop.moonberry) {
+          for (final (u, v) in [(-4.0, -10.0), (4.0, -10.0), (0.0, -5.0)]) {
+            oval(u, v, 9, 9, 0xff3a235e);
+            oval(u, v - 1, 7, 7, crop!.color);
+            rect(u - 2, v - 3, 2, 2, 0xffffeaff);
+          }
+          continue;
+        }
         final top = corn ? -h + 5 : -6.0;
         final w = switch (crop) {
           Crop.pumpkin => 15.0,
@@ -520,4 +627,68 @@ class _BrokenSails extends CustomClipper<Path> {
     ..close();
   @override
   bool shouldReclip(_BrokenSails old) => false;
+}
+
+class _Vacant extends CustomPainter {
+  const _Vacant(this.available, {this.till = false});
+  final bool till;
+  final bool available;
+  @override
+  bool hitTest(Offset p) =>
+      (p.dx - 52).abs() / 55 + (p.dy - 44).abs() / 31 <= 1;
+  @override
+  void paint(Canvas c, Size size) {
+    final diamond = Path()
+      ..moveTo(52, 16)
+      ..lineTo(102, 44)
+      ..lineTo(52, 72)
+      ..lineTo(2, 44)
+      ..close();
+    final paint = Paint()..color = Color(available ? 0x85476c2d : 0x40445e27);
+    c.drawPath(diamond, paint);
+    c.drawPath(
+      diamond,
+      paint
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = Color(available ? 0xfffff4bd : 0xaaf2e6ac),
+    );
+    if (till) {
+      c.drawPath(
+        diamond,
+        paint
+          ..style = PaintingStyle.fill
+          ..color = const Color(0x9923523c),
+      );
+      c.drawPath(
+        diamond,
+        paint
+          ..style = PaintingStyle.stroke
+          ..color = const Color(0xffffe18b)
+          ..strokeWidth = 2.5,
+      );
+      c.drawCircle(
+        const Offset(52, 44),
+        11,
+        paint
+          ..style = PaintingStyle.fill
+          ..color = const Color(0xffffefc0),
+      );
+      paint
+        ..color = const Color(0xff21553c)
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = 3;
+      c.drawLine(const Offset(47, 44), const Offset(57, 44), paint);
+      c.drawLine(const Offset(52, 39), const Offset(52, 49), paint);
+    } else if (available) {
+      paint
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = 4;
+      c.drawLine(const Offset(45, 44), const Offset(59, 44), paint);
+      c.drawLine(const Offset(52, 37), const Offset(52, 51), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Vacant old) => available != old.available;
 }

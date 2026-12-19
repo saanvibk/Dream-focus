@@ -72,7 +72,7 @@ void main() {
     await restored.load();
     expect(restored.restoration.fiber, 5);
     expect(restored.restoration.energy(restored.focusMinutes), 4);
-    expect(restored.coins, 15);
+    expect(restored.coins, 45);
     expect(restored.restoration.done, contains(Site.westGrass));
   });
 }

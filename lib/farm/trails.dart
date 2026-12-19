@@ -30,8 +30,39 @@ class Trails {
     Offset(-31, 302),
     Offset(-45, 336),
   ];
+  static const _north = [
+    Offset(0, -35),
+    Offset(-6, -60),
+    Offset(5, -140),
+    Offset(0, -211),
+    Offset(-4, -263),
+    Offset(-132, -321),
+    Offset(-222, -379),
+    Offset(-195, -455),
+    Offset(-100, -516),
+    Offset(0, -537),
+    Offset(100, -516),
+    Offset(195, -455),
+    Offset(222, -379),
+    Offset(132, -321),
+    Offset(-4, -263),
+  ];
+  static const _west = [
+    Offset(-106, 7),
+    Offset(-175, 21),
+    Offset(-260, 48),
+    Offset(-335, 71),
+    Offset(-410, 96),
+  ];
+  static const _east = [
+    Offset(67, -54),
+    Offset(146, -82),
+    Offset(208, -101),
+    Offset(300, -131),
+    Offset(380, -157),
+  ];
   static final _edges = [
-    for (final path in [_loop, _bridge])
+    for (final path in [_loop, _bridge, _north, _west, _east])
       for (var i = 1; i < path.length; i++) (path[i - 1], path[i]),
   ];
 

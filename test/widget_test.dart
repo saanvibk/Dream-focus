@@ -87,19 +87,19 @@ void main() {
       await restored.finish();
       final saved = FarmStore(null);
       await saved.load();
-      expect(saved.coins, 15);
+      expect(saved.coins, 45);
       expect(saved.active, isFalse);
       expect(saved.sessions.length, 1);
       expect(saved.harvests, 1);
       expect(saved.harvest(3), isTrue);
       expect(saved.harvest(3), isFalse);
-      expect(saved.buy(FarmDecoration.bike), isFalse);
+      expect(saved.buy(FarmDecoration.camp), isFalse);
       expect(saved.buy(FarmDecoration.cat), isTrue);
       expect(saved.buy(FarmDecoration.cat), isFalse);
       await saved.save();
       final reopened = FarmStore(null);
       await reopened.load();
-      expect(reopened.coins, 0);
+      expect(reopened.coins, 30);
       expect(reopened.owned, contains('cat'));
     },
   );

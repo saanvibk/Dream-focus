@@ -1,12 +1,24 @@
+// Append new crops at the end. Older saves store basket counts by index.
 enum Crop {
-  radish('Radishes', 5, 0xffec4161),
-  corn('Corn', 15, 0xffffc62e),
-  berry('Strawberries', 25, 0xffe83224),
-  pumpkin('Pumpkins', 45, 0xffff8420);
+  radish('Radishes', 5, 0xffec4161, 0, 3),
+  corn('Corn', 15, 0xffffc62e, 4, 15),
+  berry('Strawberries', 25, 0xffe83224, 8, 28),
+  pumpkin('Pumpkins', 45, 0xffff8420, 15, 54),
+  moonberry('Moonberries', 30, 0xff9463ee, 25, 58, 5),
+  sunflower('Sunflowers', 60, 0xffffcf38, 50, 125, 12);
 
-  const Crop(this.label, this.minutes, this.color);
+  const Crop(
+    this.label,
+    this.minutes,
+    this.color,
+    this.seedPrice,
+    this.salePrice, [
+    this.unlockAt = 0,
+  ]);
   final String label;
-  final int minutes, color;
+  final int minutes, color, seedPrice, salePrice, unlockAt;
+  bool get rare => unlockAt > 0;
+  String get art => 'assets/farm/$name.png';
 }
 
 class Plot {

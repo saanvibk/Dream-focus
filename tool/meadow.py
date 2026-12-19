@@ -6,17 +6,17 @@ import random
 random.seed(412)
 r = random.randint
 pick = random.choice
-im = Image.new("RGB", (1200, 1000), "#a5cc56")
+im = Image.new("RGB", (1200, 1480), "#a5cc56")
 d = ImageDraw.Draw(im)
 
 def box(x,y,w,h,c):
-    d.rectangle((600+x,500+y,599+x+w,499+y+h), '#'+c)
+    d.rectangle((600+x,980+y,599+x+w,979+y+h), '#'+c)
 
 def oval(x,y,w,h,c):
-    d.ellipse((600+x-w,500+y-h,600+x+w,500+y+h), '#'+c)
+    d.ellipse((600+x-w,980+y-h,600+x+w,980+y+h), '#'+c)
 
 def line(x,y,u,v,w,c):
-    d.line((600+x,500+y,600+u,500+v), '#'+c,w)
+    d.line((600+x,980+y,600+u,980+v), '#'+c,w)
 
 def river(x):
     return round(207-.24*x+20*sin(x/57)+13*sin(x/105))
@@ -27,6 +27,14 @@ def path(y):
 def onpath(x,y):
     return (y>-53 and abs(x-path(y))<14) or abs(y+35+x*.32)<12 or (x>98 and abs(y-.47*x-11)<11)
 
+# Generate the extra northern terrain independently so the original paths,
+# vegetation and riverbanks keep their seeded layout.
+state = random.getstate()
+for _ in range(2800):
+    oval(r(-600,600),r(-980,-500),r(6,34),r(3,13),pick(['a9be58','b6cd64','c8ce62','afc855','c3c75b']))
+for _ in range(39500):
+    box(r(-600,600),r(-980,-500),r(1,5),1,pick(['91ac45','a5ae41','d8da72','e9dd79','c2d661']))
+random.setstate(state)
 for _ in range(5700):
     x,y=r(-600,600),r(-500,500)
     oval(x,y,r(6,34),r(3,13),pick(['a9be58','b6cd64','c8ce62','afc855','c3c75b']))
@@ -141,21 +149,64 @@ for y in range(-478,540,49):
     for x in range(-585,615,67):
         a,b=x+r(-20,20),y+r(-17,17)
         if abs(b-river(a))<58 or onpath(a,b) or (abs(a)<250 and -275<b<410): continue
-        if r(0,4)<2: tree(a,b,r(17,36))
+        if r(0,4)<2:
+            k=r(17,36)
+            # Move displaced trees off canvas to consume the same random
+            # draws and keep the rest of the seeded farm unchanged.
+            if (abs(a)<=350 and b<=-260) or (abs(a)<488 and -260<b<176):
+                a+=im.width+300
+            tree(a,b,k)
+# Connect each sloping run at a shared post. Leave openings at the road.
+def rail_run(side,points):
+    for (x,y),(u,v) in zip(points,points[1:]):
+        count=max(1,round(hypot(u-x,v-y)/32))
+        for i in range(count):
+            a=round(x+(u-x)*i/count)
+            b=round(y+(v-y)*i/count)
+            barrier(side*a,b,side*round(x+(u-x)*(i+1)/count),round(y+(v-y)*(i+1)/count))
+
 for side in [-1,1]:
-    for i in range(7):
-        barrier(side*(24+28*i),-211+4*i,side*(52+28*i),-207+4*i)
-    for i in range(6):
-        barrier(side*252,-176+32*i,side*252,-144+32*i)
-barrier(-24,-211,24,-211)
-for side in [-1,1]:
-    line(22*side,-225,-22*side,-212,4,'613f30')
-    line(22*side,-226,-22*side,-213,2,'c98b47')
+    rail_run(side,[(24,-211),(220,-183)])
+rail_run(-1,[(220,-183),(459,-50),(364,58)])
+rail_run(-1,[(322,101),(216,176)])
+rail_run(1,[(220,-183),(279,-151)])
+rail_run(1,[(326,-126),(461,-46),(340,78)])
+
 for x,y,k in [(-143,-180,33),(-95,-190,22),(122,-189,26),(164,-163,36),
-              (-207,-62,36),(195,19,33),(-165,84,30),(-135,168,23),(165,89,25),
+              (-487,31,36),(470,27,33),(-185,153,30),(-135,168,23),(165,89,25),
               (-144,345,39),(135,329,36),(101,343,23)]:
     tree(x,y,k)
+state = random.getstate()
+for y in range(-960,-500,56):
+    for x in range(-580,600,70):
+        if abs(x)<320 and y>-600: continue
+        if r(0,3)==0: tree(x+r(-12,12),y,r(20,36))
+for side in [-1,1]:
+    rail_run(side,[(0,-575),(210,-566),(328,-392),(220,-183)])
+    for x,y in [(280,-519),(370,-395),(309,-276)]:
+        tree(x*side,y,30)
+    for i in range(48):
+        x=side*r(115,231)
+        y=r(-539,-264)
+        if abs(x)+1.75*abs(y+400)<237:continue
+        for j in range(7):
+            a,b=x+r(-8,8),y+r(-4,4)
+            box(a,b,1,4,'488338')
+            oval(a,b,2,1,pick(['fffadc','ffbb36','f68276']))
+for y in range(-270,-35):
+    x=round(6*sin(y/31))
+    box(x-10+r(-2,2),y,21,1,pick(['e6b667','efc477','f2ca7a']))
+for side in [-1,1]:
+    for i in range(36):
+        x,y=r(185,389),r(-155,55)
+        if abs(x-300)+1.7*abs(y-(-58 if side<0 else -22))<134: continue
+        if onpath(side*x,y): continue
+        for j in range(6):
+            a,b=side*x+r(-7,7),y+r(-4,4)
+            box(a,b,1,4,'688538')
+            oval(a,b,2,1,pick(['fffadc','ffbb36','f68276']))
 im.save('assets/farm/meadow.png')
+random.setstate(state)
 
 # Independent terrain props, drawn on transparent canvases at map resolution.
 def prop(w,h):
