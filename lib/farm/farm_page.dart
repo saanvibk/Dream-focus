@@ -13,6 +13,8 @@ import '../services/shop_storage.dart';
 import 'crops.dart';
 import 'farm_store.dart';
 import 'meadow.dart';
+import 'restoration.dart';
+import 'farmer.dart';
 
 const bark = Color(0xff513322),
     paper = Color(0xfffff0c8),
@@ -36,6 +38,113 @@ class FarmPage extends StatefulWidget {
 
 class _FarmPageState extends State<FarmPage> {
   late FarmStore farm;
+  final farmer = GlobalKey<FarmerState>();
+  bool working = false;
+
+  Future<void> restoreSite(Site site) async {
+    if (working || farm.active) return;
+    setState(() => working = true);
+    try {
+      await farmer.currentState!.work(site);
+      if (!mounted) return;
+      if (farm.restoration.complete(site, farm.focusMinutes)) {
+        await persist();
+        if (mounted) {
+          message(
+            site.job.repair ? 'Repair complete!' : '+${site.job.materials}',
+          );
+        }
+      }
+    } on TickerCanceled {
+      // Leaving the farm during the animation spends no energy.
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  String get stock {
+    final r = farm.restoration;
+    return '${r.fiber} fiber  ·  ${r.wood} wood  ·  ${r.stone} stone';
+  }
+
+  void inspect(Site site) {
+    final job = site.job;
+    final r = farm.restoration;
+    final missing = job.tool.minutes - farm.focusMinutes;
+    final energy = r.energy(farm.focusMinutes);
+    sheet(job.label, [
+      Text(
+        job.repair
+            ? 'Repair with ${job.materials}'
+            : 'Collect ${job.materials} with the ${job.tool.label.toLowerCase()} for ${job.tool.energy} energy.',
+      ),
+      Text(job.repair ? stock : '$energy energy available'),
+      if (missing > 0 || energy < job.tool.energy) ...[
+        Text(
+          missing > 0
+              ? 'Focus $missing more min to unlock the ${job.tool.label.toLowerCase()}.'
+              : 'Focus for more energy. Each minute earns one energy.',
+        ),
+        FilledButton(
+          onPressed: () {
+            close();
+            start();
+          },
+          child: const Text('Choose focus time'),
+        ),
+      ] else if (!r.enough(job))
+        const Text(
+          'Clear more weeds, fallen trees and rocks to gather supplies.',
+        )
+      else
+        FilledButton(
+          onPressed: () {
+            close();
+            restoreSite(site);
+          },
+          child: Text(
+            job.repair ? 'Repair' : 'Use ${job.tool.label.toLowerCase()}',
+          ),
+        ),
+    ]);
+  }
+
+  void tools() => sheet('Farm restoration', [
+    Text(
+      '${farm.restoration.done.length} of ${Site.values.length} jobs done  ·  ${farm.restoration.energy(farm.focusMinutes)} energy',
+    ),
+    Text(stock),
+    const Text(
+      'Tap weeds, fallen trees or rocks to clear them. Tap damaged buildings and fences to repair them. Each focused minute adds one energy. Tools are permanent.',
+    ),
+    for (final tool in FarmTool.values)
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(
+          farm.focusMinutes >= tool.minutes
+              ? Icons.check_circle
+              : Icons.lock_outline,
+        ),
+        title: Text(tool.label),
+        subtitle: Text(switch (tool) {
+          FarmTool.sickle => 'Cut weeds for fiber',
+          FarmTool.axe => 'Chop trees for wood',
+          FarmTool.pickaxe => 'Break rocks for stone',
+          FarmTool.hammer => 'Repair the fence, cottage and mill',
+        }),
+        trailing: Text(
+          farm.focusMinutes >= tool.minutes ? 'Owned' : '${tool.minutes} min',
+        ),
+      ),
+    FilledButton(
+      onPressed: () {
+        close();
+        start();
+      },
+      child: const Text('Choose focus time'),
+    ),
+  ]);
+
   bool loaded = false, failed = false, saving = false, saveError = false;
   Timer? clock, daylight;
   int seconds = 0;
@@ -123,6 +232,11 @@ class _FarmPageState extends State<FarmPage> {
           '${farm.minutes} minutes  •  +${coinsFor(farm.target)} coins',
           style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
         ),
+        for (final tool in FarmTool.values)
+          if (farm.focusMinutes >= tool.minutes &&
+              farm.focusMinutes - farm.minutes < tool.minutes)
+            Text('${tool.label} unlocked!'),
+        Text('+${farm.minutes} energy for restoration'),
         Text(
           ripe == 0
               ? 'Your crops grew. Keep going!'
@@ -561,139 +675,173 @@ class _FarmPageState extends State<FarmPage> {
     final active = farm.active || saving || saveError;
     return Scaffold(
       backgroundColor: pine,
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              ignoring: active,
-              child: Meadow(
-                plots: farm.plots,
-                total: farm.total,
-                harvests: farm.harvests,
-                select: plot,
-                focus: active,
-                owned: farm.owned,
+      body: AbsorbPointer(
+        absorbing: working,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: IgnorePointer(
+                ignoring: active,
+                child: Meadow(
+                  farmer: farmer,
+                  done: farm.restoration.done,
+                  inspect: inspect,
+                  boundary: () => sheet('North meadow', [
+                    const Text(
+                      'This gate marks the edge of your farm. The meadow beyond it is reserved for a future expansion.',
+                    ),
+                  ]),
+                  plots: farm.plots,
+                  total: farm.total,
+                  harvests: farm.harvests,
+                  select: plot,
+                  focus: active,
+                  owned: farm.owned,
+                ),
               ),
             ),
-          ),
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: MediaQuery.paddingOf(context).top + 20,
-            child: const IgnorePointer(
-              child: AnnotatedRegion<SystemUiOverlayStyle>(
-                value: SystemUiOverlayStyle.light,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Color(0xaa102815), Colors.transparent],
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: MediaQuery.paddingOf(context).top + 20,
+              child: const IgnorePointer(
+                child: AnnotatedRegion<SystemUiOverlayStyle>(
+                  value: SystemUiOverlayStyle.light,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0xaa102815), Colors.transparent],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  if (!active)
-                    Row(
-                      children: [
-                        plaque(
-                          const Icon(Icons.menu_rounded),
-                          label: 'Farm menu',
-                          action: menu,
-                        ),
-                        const Spacer(),
-                        plaque(
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.monetization_on_rounded,
-                                color: Color(0xffdb841b),
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    if (!active)
+                      Row(
+                        children: [
+                          plaque(
+                            const Icon(Icons.menu_rounded),
+                            label: 'Farm menu',
+                            action: menu,
+                          ),
+                          Expanded(
+                            child: Center(
+                              child: plaque(
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.handyman_rounded,
+                                        size: 20,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        '${farm.restoration.done.length}/${Site.values.length}',
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                label: 'Farm restoration',
+                                action: tools,
                               ),
-                              const SizedBox(width: 5),
-                              Text('${farm.coins}'),
+                            ),
+                          ),
+                          plaque(
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.monetization_on_rounded,
+                                  color: Color(0xffdb841b),
+                                ),
+                                const SizedBox(width: 5),
+                                Text('${farm.coins}'),
+                              ],
+                            ),
+                            label: 'Coins',
+                            action: widget.userId == null ? guestShop : shop,
+                          ),
+                        ],
+                      )
+                    else
+                      const Spacer(),
+                    if (active)
+                      Center(child: timerPanel())
+                    else
+                      Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 410),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              plaque(
+                                const Icon(Icons.shopping_basket_rounded),
+                                label: 'Harvest basket',
+                                action: basket,
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: plaque(
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.play_arrow_rounded,
+                                        size: 30,
+                                      ),
+                                      Flexible(
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Text(
+                                              'Focus',
+                                              style: TextStyle(fontSize: 21),
+                                            ),
+                                            Text(
+                                              '${FocusStatistics.today(farm.sessions).inMinutes} min today',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                color: Color(0xffd9e8b0),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                    ],
+                                  ),
+                                  green: true,
+                                  action: start,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              plaque(
+                                const Icon(Icons.bar_chart_rounded),
+                                label: 'Focus history',
+                                action: progress,
+                              ),
                             ],
                           ),
-                          label: 'Coins',
-                          action: widget.userId == null ? guestShop : shop,
-                        ),
-                      ],
-                    )
-                  else
-                    const Spacer(),
-                  if (active)
-                    Center(child: timerPanel())
-                  else
-                    Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 410),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            plaque(
-                              const Icon(Icons.shopping_basket_rounded),
-                              label: 'Harvest basket',
-                              action: basket,
-                            ),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: plaque(
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(
-                                      Icons.play_arrow_rounded,
-                                      size: 30,
-                                    ),
-                                    Flexible(
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Text(
-                                            'Focus',
-                                            style: TextStyle(fontSize: 21),
-                                          ),
-                                          Text(
-                                            '${FocusStatistics.today(farm.sessions).inMinutes} min today',
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              color: Color(0xffd9e8b0),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                  ],
-                                ),
-                                green: true,
-                                action: start,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            plaque(
-                              const Icon(Icons.bar_chart_rounded),
-                              label: 'Focus history',
-                              action: progress,
-                            ),
-                          ],
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

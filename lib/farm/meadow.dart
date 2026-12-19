@@ -1,13 +1,19 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'crops.dart';
+import 'animals.dart';
 import 'farmer.dart';
+import 'restoration.dart';
 import 'farm_store.dart';
 
 class Meadow extends StatefulWidget {
   const Meadow({
     super.key,
     required this.plots,
+    required this.farmer,
+    required this.done,
+    required this.inspect,
+    required this.boundary,
     required this.total,
     required this.select,
     required this.harvests,
@@ -15,6 +21,10 @@ class Meadow extends StatefulWidget {
     required this.owned,
   });
   final List<Plot?> plots;
+  final GlobalKey<FarmerState> farmer;
+  final Set<Site> done;
+  final ValueChanged<Site> inspect;
+  final VoidCallback boundary;
   final int total, harvests;
   final ValueChanged<int> select;
   final bool focus;
@@ -28,7 +38,7 @@ class _MeadowState extends State<Meadow> with SingleTickerProviderStateMixin {
     vsync: this,
     duration: const Duration(seconds: 24),
   )..repeat();
-  final farmer = GlobalKey<FarmerState>();
+
   final camera = TransformationController();
   Size? viewport;
 
@@ -63,6 +73,102 @@ class _MeadowState extends State<Meadow> with SingleTickerProviderStateMixin {
         child: Image.asset(
           'assets/world/$asset.png',
           filterQuality: FilterQuality.low,
+        ),
+      ),
+    );
+  }
+
+  Widget structure(
+    Site site,
+    String name,
+    double width,
+    double height,
+    String overlay,
+  ) {
+    final damaged = !widget.done.contains(site);
+    final image = Image.asset(
+      'assets/world/homes/$name.png',
+      filterQuality: FilterQuality.low,
+    );
+    return Positioned(
+      left: 600 + site.x - width / 2,
+      bottom: 500 - site.y,
+      width: width,
+      height: height,
+      child: damaged
+          ? Semantics(
+              button: true,
+              label: site.job.label,
+              child: GestureDetector(
+                onTap: () => widget.inspect(site),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ColorFiltered(
+                      colorFilter: const ColorFilter.matrix([
+                        .53,
+                        .20,
+                        .10,
+                        0,
+                        3,
+                        .18,
+                        .47,
+                        .08,
+                        0,
+                        3,
+                        .14,
+                        .17,
+                        .36,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                      ]),
+                      child: site == Site.mill
+                          ? ClipPath(
+                              clipper: const _BrokenSails(),
+                              child: image,
+                            )
+                          : image,
+                    ),
+                    Image.asset(
+                      'assets/farm/$overlay.png',
+                      filterQuality: FilterQuality.none,
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : image,
+    );
+  }
+
+  Widget debris(Site site) {
+    final (path, w, h) = switch (site.job) {
+      Job.tree => ('farm/snag', 57.0, 44.0),
+      Job.weeds => ('farm/weeds', 46.0, 36.0),
+      Job.rubble => ('world/nature/stump', 47.0, 42.0),
+      Job.fence => ('farm/ruins', 118.0, 69.0),
+      _ => throw StateError('Structure rendered as debris'),
+    };
+    return Positioned(
+      left: 600 + site.x - w / 2,
+      bottom: 500 - site.y,
+      width: w,
+      height: h,
+      child: Semantics(
+        label: site.job.label,
+        button: true,
+        child: GestureDetector(
+          key: ValueKey(site),
+          onTap: () => widget.inspect(site),
+          child: Image.asset(
+            'assets/$path.png',
+            filterQuality: FilterQuality.low,
+          ),
         ),
       ),
     );
@@ -152,7 +258,7 @@ class _MeadowState extends State<Meadow> with SingleTickerProviderStateMixin {
           height: 1000,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTapUp: (event) => farmer.currentState?.walk(
+            onTapUp: (event) => widget.farmer.currentState?.walk(
               event.localPosition - const Offset(600, 500),
             ),
             child: Stack(
@@ -163,87 +269,59 @@ class _MeadowState extends State<Meadow> with SingleTickerProviderStateMixin {
                     filterQuality: FilterQuality.none,
                   ),
                 ),
-                sprite('homes/cozy_cabin_left', -62, -36, 119),
-                sprite('homes/windmill', 78, -62, 98),
+                Positioned(
+                  left: 579,
+                  top: 245,
+                  width: 42,
+                  height: 42,
+                  child: IconButton.filled(
+                    tooltip: 'North meadow • future expansion',
+                    onPressed: widget.boundary,
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0xff65422c),
+                      foregroundColor: const Color(0xffffe6a3),
+                    ),
+                    icon: const Icon(Icons.lock_rounded, size: 19),
+                  ),
+                ),
+                structure(Site.cottage, 'cozy_cabin_left', 119, 151, 'boards'),
+                structure(Site.mill, 'windmill', 98, 159, 'mill'),
                 sprite('decor/mailbox_left', -116, -12, 21),
-                sprite('nature/logs_left', -128, 13, 38),
-                sprite('nature/fence', -95, 95, 46),
-                sprite('nature/fence', -59, 113, 46),
-                sprite('nature/fence', -23, 131, 46),
+                if (widget.done.contains(Site.fence)) ...[
+                  sprite('nature/fence', -95, 95, 46),
+                  sprite('nature/fence', -59, 113, 46),
+                  sprite('nature/fence', -23, 131, 46),
+                ],
                 if (widget.harvests >= 6 || widget.owned.contains('greenhouse'))
                   sprite('homes/greenhouse', -225, 5, 104),
                 for (final d in FarmDecoration.values)
-                  if (widget.owned.contains(d.id))
+                  if (d != FarmDecoration.cat && widget.owned.contains(d.id))
                     sprite(d.asset, d.x, d.y, d.width),
                 for (int i = 0; i < 4; i++) field(i),
+                for (final site in Site.values)
+                  if (site != Site.cottage &&
+                      site != Site.mill &&
+                      !widget.done.contains(site))
+                    debris(site),
                 Positioned.fill(
-                  child: IgnorePointer(child: Farmer(key: farmer)),
+                  child: IgnorePointer(child: Farmer(key: widget.farmer)),
                 ),
                 Positioned.fill(
                   child: IgnorePointer(
                     child: RepaintBoundary(
-                      child: AnimatedBuilder(
-                        animation: motion,
-                        builder: (context, _) {
-                          final t = motion.value * math.pi * 2;
-                          final x = 60 + 68 * math.cos(t);
-                          // Alternate short runs with rests at each end of the trail.
-                          final run = (motion.value * 4) % 1;
-                          final progress = (run * 1.65).clamp(0.0, 1.0);
-                          final returning = (motion.value * 4).floor().isOdd;
-                          final along = returning ? 1 - progress : progress;
-                          final hop = (progress * 6) % 1;
-                          final dogX = -83 + 79 * along;
-                          return Stack(
-                            children: [
-                              if (widget.harvests >= 1)
-                                sprite(
-                                  'pets/rabbit',
-                                  42 + 69 * along,
-                                  148 - 46 * along - 24 * hop * (1 - hop),
-                                  26,
-                                  flip: !returning,
-                                ),
-                              if (widget.harvests >= 3 ||
-                                  widget.owned.contains('dog'))
-                                sprite(
-                                  progress < 1
-                                      ? 'pets/dog'
-                                      : 'pets/dog_sitting',
-                                  dogX,
-                                  -31 -
-                                      .32 * dogX -
-                                      2 *
-                                          math
-                                              .sin(progress * math.pi * 12)
-                                              .abs(),
-                                  29,
-                                  flip: returning,
-                                ),
-                              sprite(
-                                'pets/duck_left',
-                                x,
-                                211 -
-                                    .24 * x +
-                                    20 * math.sin(x / 57) +
-                                    13 * math.sin(x / 105) +
-                                    math.sin(t * 12),
-                                30,
-                                flip: t > math.pi,
-                              ),
-                              sprite(
-                                'pets/butterfly',
-                                -28 + 93 * math.sin(t),
-                                -28 + 24 * math.sin(t * 3),
-                                15 + 3 * math.sin(t * 48),
-                              ),
-                              CustomPaint(
-                                size: const Size(1200, 1000),
-                                painter: _Air(t),
-                              ),
-                            ],
-                          );
-                        },
+                      child: CustomPaint(
+                        painter: _Air(
+                          motion,
+                          widget.done.contains(Site.cottage),
+                        ),
+                        foregroundPainter: Animals(
+                          motion,
+                          rabbit: widget.harvests >= 1,
+                          dog:
+                              widget.harvests >= 3 ||
+                              widget.owned.contains('dog'),
+                          cat: widget.owned.contains('cat'),
+                        ),
                       ),
                     ),
                   ),
@@ -266,12 +344,14 @@ class _MeadowState extends State<Meadow> with SingleTickerProviderStateMixin {
 }
 
 class _Air extends CustomPainter {
-  _Air(this.t);
-  final double t;
+  final bool smoke;
+  _Air(this.clock, this.smoke) : super(repaint: clock);
+  final Animation<double> clock;
+  double get t => clock.value * math.pi * 2;
   @override
   void paint(Canvas c, Size size) {
     final brush = Paint();
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; smoke && i < 6; i++) {
       final age = (t * 4 / (2 * math.pi) + i / 6) % 1;
       c.drawCircle(
         Offset(518 + age * 22 + math.sin(age * 9) * 3, 323 - age * 46),
@@ -303,7 +383,7 @@ class _Air extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Air old) => old.t != t;
+  bool shouldRepaint(_Air old) => old.clock != clock || old.smoke != smoke;
 }
 
 class _FieldPainter extends CustomPainter {
@@ -419,4 +499,25 @@ class _FieldPainter extends CustomPainter {
   @override
   bool shouldRepaint(_FieldPainter old) =>
       old.crop != crop || old.growth != growth;
+}
+
+class _BrokenSails extends CustomClipper<Path> {
+  const _BrokenSails();
+  @override
+  Path getClip(Size size) => Path()
+    ..moveTo(0, 0)
+    ..lineTo(64, 0)
+    ..lineTo(64, 33)
+    ..lineTo(72, 38)
+    ..lineTo(98, 38)
+    ..lineTo(98, 159)
+    ..lineTo(0, 159)
+    ..lineTo(0, 88)
+    ..lineTo(32, 88)
+    ..lineTo(31, 80)
+    ..lineTo(24, 75)
+    ..lineTo(0, 75)
+    ..close();
+  @override
+  bool shouldReclip(_BrokenSails old) => false;
 }

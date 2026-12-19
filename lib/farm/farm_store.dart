@@ -6,6 +6,7 @@ import '../services/focus_statistics.dart';
 import '../services/focus_storage.dart';
 import '../services/supabase_config.dart';
 import 'crops.dart';
+import 'restoration.dart';
 
 int coinsFor(Duration focusedTime) => focusedTime.inMinutes * 3;
 
@@ -31,6 +32,8 @@ enum FarmDecoration {
 }
 
 class FarmStore {
+  final restoration = Restoration();
+  int get focusMinutes => total ~/ 60;
   Set<String> owned = {};
   bool buy(FarmDecoration item) {
     if (userId != null || coins < item.price || !owned.add(item.id)) {
@@ -88,6 +91,10 @@ class FarmStore {
             for (final item in data['plots'])
               item == null ? null : Plot.read(item),
           ];
+    final completed = List<String>.from(data['restored'] ?? []);
+    restoration.done.addAll(
+      Site.values.where((s) => completed.contains(s.name)),
+    );
     if (data['basket'] != null) basket = List<int>.from(data['basket']);
     minutes = data['minutes'] ?? 25;
     started = DateTime.tryParse(data['started'] ?? '')?.toLocal();
@@ -107,6 +114,7 @@ class FarmStore {
         if (userId == null) 'sessions': sessions,
         if (userId == null) 'owned': owned.toList(),
         'plots': plots,
+        'restored': restoration.done.map((s) => s.name).toList(),
         'basket': basket,
         'minutes': minutes,
         'started': started?.toUtc().toIso8601String(),

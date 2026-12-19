@@ -29,10 +29,10 @@ def onpath(x,y):
 
 for _ in range(5700):
     x,y=r(-600,600),r(-500,500)
-    oval(x,y,r(6,34),r(3,13),pick(['98c552','a8d359','b6d85a','9dcb50']))
+    oval(x,y,r(6,34),r(3,13),pick(['a9be58','b6cd64','c8ce62','afc855','c3c75b']))
 for _ in range(79000):
     x,y=r(-600,600),r(-500,500)
-    c=pick(['76af46','89b848','cce663','d2e868','badd5b'])
+    c=pick(['91ac45','a5ae41','d8da72','e9dd79','c2d661'])
     box(x,y,r(1,5),1,c)
     if r(0,6)==0:
         line(x,y,x-1,y-2,1,c)
@@ -49,7 +49,7 @@ for _ in range(15000):
     if abs(y-river(x))<42: continue
     if onpath(x,y):
         oval(x,y,r(1,4),1,pick(['d79d57','ffdd93','efbb67']))
-    elif r(0,4)==0:
+    elif r(0,17)==0:
         c=pick(['fffcce','ff9941','fff277','ff7290','fffad9'])
         for i in range(5):
             a,b=x+r(-8,8),y+r(-4,4)
@@ -113,12 +113,130 @@ def tree(x,y,k):
             oval(a,b-1,2,2,'f54926')
             box(a-1,b-2,2,1,'ffe396')
 
-for y in range(-480,570,27):
-    for x in range(-600,640,38):
-        a,b=x+r(-16,16),y+r(-12,12)
-        if abs(b-river(a))<52 or onpath(a,b) or (abs(a)<153 and -168<b<336): continue
-        if abs(a)>310 or b< -185 or b>370 or r(0,3)==0:
-            tree(a,b,r(19,38))
-for x,y,k in [(-136,-93,32),(-119,-71,22),(17,-135,26),(141,-42,32),(-168,68,35),(162,97,27),(-145,159,34),(-117,164,22),(120,300,36),(-139,336,43)]:
+
+# Keep the open clearings beyond the property visible between stands of trees.
+for _ in range(2500):
+    x,y=r(-600,600),r(-500,500)
+    if abs(river(x)-y)<46 or onpath(x,y): continue
+    for j in range(7):
+        a,b=x+r(-9,9),y+r(-4,4)
+        line(a,b,a+r(-3,3),b-r(2,7),1,pick(['87a041','a8aa3b','deca59','efde78']))
+
+def post(x,y):
+    oval(x,y,6,2,'7f8737')
+    box(x-3,y-19,7,20,'51352a')
+    box(x-2,y-18,4,18,'a56738')
+    box(x-2,y-18,1,17,'d69747')
+    box(x-2,y-19,5,3,'ffd575')
+
+def barrier(x,y,u,v):
+    for dy in [-12,-6]:
+        line(x,y+dy,u,v+dy,5,'593831')
+        line(x,y+dy-1,u,v+dy-1,3,'a36333')
+        line(x,y+dy-2,u,v+dy-2,1,'eeb658')
+    post(x,y)
+    post(u,v)
+
+for y in range(-478,540,49):
+    for x in range(-585,615,67):
+        a,b=x+r(-20,20),y+r(-17,17)
+        if abs(b-river(a))<58 or onpath(a,b) or (abs(a)<250 and -275<b<410): continue
+        if r(0,4)<2: tree(a,b,r(17,36))
+for side in [-1,1]:
+    for i in range(7):
+        barrier(side*(24+28*i),-211+4*i,side*(52+28*i),-207+4*i)
+    for i in range(6):
+        barrier(side*252,-176+32*i,side*252,-144+32*i)
+barrier(-24,-211,24,-211)
+for side in [-1,1]:
+    line(22*side,-225,-22*side,-212,4,'613f30')
+    line(22*side,-226,-22*side,-213,2,'c98b47')
+for x,y,k in [(-143,-180,33),(-95,-190,22),(122,-189,26),(164,-163,36),
+              (-207,-62,36),(195,19,33),(-165,84,30),(-135,168,23),(165,89,25),
+              (-144,345,39),(135,329,36),(101,343,23)]:
     tree(x,y,k)
 im.save('assets/farm/meadow.png')
+
+# Independent terrain props, drawn on transparent canvases at map resolution.
+def prop(w,h):
+    global im,d
+    im=Image.new('RGBA',(w,h))
+    d=ImageDraw.Draw(im)
+
+def beam(a,b,c,e,w=6):
+    d.line((a,b,c,e),'#442d2b',w+2)
+    d.line((a,b,c,e),'#8a4b2d',w)
+    d.line((a,b-1,c,e-1),'#c48648',w-2)
+    d.line((a,b-2,c,e-2),'#e8b963',1)
+    for x,y in [(a,b),(c,e)]:
+        d.rectangle((x-1,y-1,x+1,y+1),'#4a3634')
+        d.point((x,y-1),'#d8c496')
+
+def weeds(x,y,h):
+    d.ellipse((x-16,y-5,x+16,y+2),'#778336')
+    for i in range(44):
+        a=x+r(-12,12)
+        b=y+r(-4,1)
+        u,v=a+r(-9,9),b-r(4,h)
+        shade=pick(['#42662c','#5e8124','#3a532e','#827322'])
+        d.polygon([(a-2,b),(a+2,b),(u,v),((u+a)//2-2,v+3)],shade)
+        d.line((a,b-2,u,v),pick(['#bda731','#9fc032','#6d9c2d','#d0c443']))
+        if i%7==1:
+            d.line((u,v,u+1,v-4),'#975529',3)
+            d.line((u,v-3,u+1,v-5),'#ffd667',2)
+
+prop(50,38)
+weeds(19,29,23)
+weeds(31,34,19)
+weeds(16,35,10)
+im.save('assets/farm/weeds.png')
+
+prop(60,46)
+weeds(36,42,14)
+for x,y,u,v,w in [(19,32,27,7,7),(25,17,14,11,4),(24,18,38,9,4),(36,10,35,3,3),(19,32,49,39,13)]:
+    d.line((x,y,u,v),'#452c27',w+2)
+    d.line((x,y,u,v),'#884627',w)
+    d.line((x-1,y-1,u-1,v-1),'#bd753d',w//2)
+    d.line((x-1,y-2,u-1,v-2),'#e6a451')
+d.ellipse((42,31,55,45),'#4b2825')
+d.ellipse((44,32,54,43),'#e4a460')
+d.ellipse((46,34,52,41),'#8d4826')
+d.ellipse((47,35,51,40),'#f3c776')
+weeds(15,41,8)
+im.save('assets/farm/snag.png')
+
+prop(118,69)
+for a,b,c,e in [(9,19,36,40),(37,27,51,32),(58,44,80,58),(88,51,110,61),(71,59,92,48)]:
+    beam(a,b,c,e,5)
+for x,y in [(8,14),(39,30),(75,49),(110,64)]:
+    d.polygon([(x-4,y),(x-3,y-15),(x,y-11),(x+4,y-18),(x+4,y)],'#522d21')
+    d.line((x-1,y-11,x-1,y-1),'#b77137',3)
+im.save('assets/farm/ruins.png')
+
+# Boarded windows, missing shingles and ivy for the cottage.
+prop(119,151)
+for x,y in [(41,61),(76,40),(36,71),(44,51),(82,56)]:
+    d.polygon([(x-6,y),(x,y-6),(x+6,y-4),(x+4,y+3),(x-3,y+4)],'#49292a')
+    d.line((x-4,y+3,x+4,y+2),'#bc6c44',2)
+for x,y,w,h in [(27,90,12,16),(68,103,17,26),(58,57,10,12)]:
+    d.rectangle((x-w//2,y-h//2,x+w//2,y+h//2),'#372e2c')
+    beam(x-w//2-2,y-4,x+w//2+2,y+4,4)
+    beam(x-w//2-2,y+5,x+w//2+2,y-5,4)
+for x,y in [(17,77),(44,85),(90,66)]:
+    for i in range(5):
+        a=x+r(-6,6)
+        for j in range(r(5,17)):
+            b=y+j*2
+            a+=r(-1,1)
+            d.ellipse((a-2,b,a+2,b+4),'#354326')
+            d.ellipse((a-2,b,a+1,b+2),pick(['#7f982a','#a2a239','#426029']))
+weeds(22,123,16)
+weeds(93,128,13)
+im.save('assets/farm/boards.png')
+prop(98,159)
+beam(68,114,88,106)
+beam(70,104,89,119)
+beam(26,135,53,120)
+weeds(64,147,18)
+weeds(36,153,14)
+im.save('assets/farm/mill.png')

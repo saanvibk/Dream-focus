@@ -14,6 +14,23 @@ active timers are stored per account on this device. Uninstalling or clearing
 app data resets that local state. The menu still opens the original Dream
 World for signed-in players.
 
+## Restore the farm
+
+Tap the crossed tools at the top to check your supplies and tool milestones.
+Tap a weed patch, fallen tree, rock pile or damaged structure to see its cost.
+Each completed focus minute adds one energy. Tools stay unlocked.
+
+| Total focus | Tool | Use |
+| --- | --- | --- |
+| 5 minutes | Sickle | Spend 1 energy to collect 5 fiber |
+| 15 minutes | Axe | Spend 3 energy to collect 5 wood |
+| 30 minutes | Pickaxe | Spend 5 energy to collect 5 stone |
+| 60 minutes | Hammer | Spend supplies to repair the fence, cottage and windmill |
+
+Nine debris sites supply all three repairs. Restoration is saved per account on
+this device. Existing farms keep their crops, animals, purchases and focus
+minutes. The north gate marks a future expansion and cannot be opened yet.
+
 ## Farm development
 
 The farm uses Flutter's InteractiveViewer and CustomPainter. The map center

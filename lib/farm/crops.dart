@@ -21,9 +21,9 @@ class Plot {
   factory Plot.read(Map<String, dynamic> row) =>
       Plot(Crop.values.byName(row['crop']), row['at']);
   static List<Plot?> starter(int total) => [
-    Plot(Crop.corn, total - 650),
-    Plot(Crop.berry, total - 720),
-    Plot(Crop.pumpkin, total - 1800),
+    Plot(Crop.corn, total - 150),
+    Plot(Crop.berry, total - 60),
+    Plot(Crop.pumpkin, total - 300),
     Plot(Crop.radish, total - 300),
   ];
 }
