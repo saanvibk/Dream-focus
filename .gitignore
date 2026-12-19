@@ -49,3 +49,6 @@ deepface-env/
 android/build/
 assets/world_backup/
 assets/world_before_checker/
+
+# Local Supabase CLI state
+/supabase/.temp/

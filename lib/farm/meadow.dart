@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'crops.dart';
+import 'farmer.dart';
 import 'farm_store.dart';
 
 class Meadow extends StatefulWidget {
@@ -27,6 +28,7 @@ class _MeadowState extends State<Meadow> with SingleTickerProviderStateMixin {
     vsync: this,
     duration: const Duration(seconds: 24),
   )..repeat();
+  final farmer = GlobalKey<FarmerState>();
   final camera = TransformationController();
   Size? viewport;
 
@@ -148,77 +150,114 @@ class _MeadowState extends State<Meadow> with SingleTickerProviderStateMixin {
         child: SizedBox(
           width: 1200,
           height: 1000,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: Image.asset(
-                  'assets/farm/meadow.png',
-                  filterQuality: FilterQuality.none,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (event) => farmer.currentState?.walk(
+              event.localPosition - const Offset(600, 500),
+            ),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: Image.asset(
+                    'assets/farm/meadow.png',
+                    filterQuality: FilterQuality.none,
+                  ),
                 ),
-              ),
-              sprite('homes/cozy_cabin_left', -62, -36, 119),
-              sprite('homes/windmill', 78, -62, 98),
-              sprite('decor/mailbox_left', -116, -12, 21),
-              sprite('nature/logs_left', -128, 13, 38),
-              sprite('nature/fence', -95, 95, 46),
-              sprite('nature/fence', -59, 113, 46),
-              sprite('nature/fence', -23, 131, 46),
-              if (widget.harvests >= 1) sprite('pets/rabbit', 89, 115, 26),
-              if (widget.harvests >= 3 || widget.owned.contains('dog'))
-                sprite('pets/dog_sitting', -22, -18, 30),
-              if (widget.harvests >= 6 || widget.owned.contains('greenhouse'))
-                sprite('homes/greenhouse', -225, 5, 104),
-              for (final d in FarmDecoration.values)
-                if (widget.owned.contains(d.id))
-                  sprite(d.asset, d.x, d.y, d.width),
-              for (int i = 0; i < 4; i++) field(i),
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: RepaintBoundary(
-                    child: AnimatedBuilder(
-                      animation: motion,
-                      builder: (context, _) {
-                        final t = motion.value * math.pi * 2;
-                        final x = 60 + 68 * math.cos(t);
-                        return Stack(
-                          children: [
-                            sprite(
-                              'pets/duck_left',
-                              x,
-                              211 -
-                                  .24 * x +
-                                  20 * math.sin(x / 57) +
-                                  13 * math.sin(x / 105) +
-                                  math.sin(t * 12),
-                              30,
-                              flip: t > math.pi,
-                            ),
-                            sprite(
-                              'pets/butterfly',
-                              -28 + 93 * math.sin(t),
-                              -28 + 24 * math.sin(t * 3),
-                              15 + 3 * math.sin(t * 48),
-                            ),
-                            CustomPaint(
-                              size: const Size(1200, 1000),
-                              painter: _Air(t),
-                            ),
-                          ],
-                        );
-                      },
+                sprite('homes/cozy_cabin_left', -62, -36, 119),
+                sprite('homes/windmill', 78, -62, 98),
+                sprite('decor/mailbox_left', -116, -12, 21),
+                sprite('nature/logs_left', -128, 13, 38),
+                sprite('nature/fence', -95, 95, 46),
+                sprite('nature/fence', -59, 113, 46),
+                sprite('nature/fence', -23, 131, 46),
+                if (widget.harvests >= 6 || widget.owned.contains('greenhouse'))
+                  sprite('homes/greenhouse', -225, 5, 104),
+                for (final d in FarmDecoration.values)
+                  if (widget.owned.contains(d.id))
+                    sprite(d.asset, d.x, d.y, d.width),
+                for (int i = 0; i < 4; i++) field(i),
+                Positioned.fill(
+                  child: IgnorePointer(child: Farmer(key: farmer)),
+                ),
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: RepaintBoundary(
+                      child: AnimatedBuilder(
+                        animation: motion,
+                        builder: (context, _) {
+                          final t = motion.value * math.pi * 2;
+                          final x = 60 + 68 * math.cos(t);
+                          // Alternate short runs with rests at each end of the trail.
+                          final run = (motion.value * 4) % 1;
+                          final progress = (run * 1.65).clamp(0.0, 1.0);
+                          final returning = (motion.value * 4).floor().isOdd;
+                          final along = returning ? 1 - progress : progress;
+                          final hop = (progress * 6) % 1;
+                          final dogX = -83 + 79 * along;
+                          return Stack(
+                            children: [
+                              if (widget.harvests >= 1)
+                                sprite(
+                                  'pets/rabbit',
+                                  42 + 69 * along,
+                                  148 - 46 * along - 24 * hop * (1 - hop),
+                                  26,
+                                  flip: !returning,
+                                ),
+                              if (widget.harvests >= 3 ||
+                                  widget.owned.contains('dog'))
+                                sprite(
+                                  progress < 1
+                                      ? 'pets/dog'
+                                      : 'pets/dog_sitting',
+                                  dogX,
+                                  -31 -
+                                      .32 * dogX -
+                                      2 *
+                                          math
+                                              .sin(progress * math.pi * 12)
+                                              .abs(),
+                                  29,
+                                  flip: returning,
+                                ),
+                              sprite(
+                                'pets/duck_left',
+                                x,
+                                211 -
+                                    .24 * x +
+                                    20 * math.sin(x / 57) +
+                                    13 * math.sin(x / 105) +
+                                    math.sin(t * 12),
+                                30,
+                                flip: t > math.pi,
+                              ),
+                              sprite(
+                                'pets/butterfly',
+                                -28 + 93 * math.sin(t),
+                                -28 + 24 * math.sin(t * 3),
+                                15 + 3 * math.sin(t * 48),
+                              ),
+                              CustomPaint(
+                                size: const Size(1200, 1000),
+                                painter: _Air(t),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ),
-              ),
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 800),
-                    color: light,
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 800),
+                      color: light,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       );

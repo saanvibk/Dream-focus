@@ -3,7 +3,7 @@
 ## Try the farm
 
 1. Tap the basket above the radishes to pick your first crop. A rabbit moves in.
-2. Tap the empty plot and choose seeds. Pan or pinch to explore.
+2. Tap the empty plot and choose seeds. Tap the ground to walk along the nearest trail. Pan or pinch to explore.
 3. Tap **Focus** and choose a duration. Completing a session grows all planted crops and earns three coins per minute. Closing the app keeps the countdown running. Pausing stops it.
 4. Tap the coin balance to shop. The guest shop offers a flower path after one minute. Signed-in players use the existing collection shop.
 5. Open the lower-left basket to see harvests and unlocks. The lower-right chart shows focus history.

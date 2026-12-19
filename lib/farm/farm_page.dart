@@ -274,7 +274,7 @@ class _FarmPageState extends State<FarmPage> {
         ],
       ),
     const Text(
-      'Tap a plot to pick or plant. Focus to grow all four plots together. Nothing wilts while you’re away.',
+      'Tap the ground to walk. Tap a plot to pick or plant. Focus to grow all four plots together. Nothing wilts while you’re away.',
     ),
   ]);
 
